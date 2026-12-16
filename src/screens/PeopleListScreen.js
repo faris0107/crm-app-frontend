@@ -1,26 +1,41 @@
-import React, { useEffect, useState } from 'react';
-import { Platform, Modal, Alert, ActivityIndicator, View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, RefreshControl, ScrollView } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Modal, ActivityIndicator, View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, RefreshControl, ScrollView } from 'react-native';
 import MIcon from 'react-native-vector-icons/MaterialCommunityIcons';
 import Icon from 'react-native-vector-icons/Feather';
-import * as Keychain from 'react-native-keychain';
 import DocumentPicker from 'react-native-document-picker';
-import ReactNativeBlobUtil from 'react-native-blob-util';
-import Share from 'react-native-share';
 import apiClient from '../api/client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Colors } from '../theme/Colors';
+import { normalize } from '../theme/Scaling';
+import { downloadApiFile, shareFile, XLSX_MIME } from '../api/download';
+import { callContact } from '../utils/contactActions';
+import { todayLocal, followUpInfo, FOLLOW_UP_COLORS } from '../utils/dates';
+import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
+import { appAlert } from '../components/AppAlert';
+
+const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
+const PAGE_SIZE = 48;
+const OFFLINE_KEY = 'contacts:default';
+
+const FOLLOW_UP_FILTERS = [
+    { key: null, label: 'Any date' },
+    { key: 'due', label: 'Due now' },
+    { key: 'today', label: 'Today' },
+    { key: 'overdue', label: 'Overdue' },
+    { key: 'upcoming', label: 'Upcoming' },
+];
 
 const PeopleListScreen = ({ route, navigation }) => {
     const filterType = route?.params?.filter;
     const parentStaff = route?.params?.parentStaff;
 
     const [people, setPeople] = useState([]);
+    const [total, setTotal] = useState(null);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [search, setSearch] = useState('');
     const [currentUser, setCurrentUser] = useState(null);
     const [activeCompanyId, setActiveCompanyId] = useState(null);
-    const [userId, setUserId] = useState(null);
     const [companies, setCompanies] = useState([]);
     const [admins, setAdmins] = useState([]);
     const [l1Managers, setL1Managers] = useState([]);
@@ -31,120 +46,88 @@ const PeopleListScreen = ({ route, navigation }) => {
         l1Id: null,
         l2Id: null,
         statusId: null,
-        assignment: filterType === 'assigned' ? 'me' : 'all',
-        showDeleted: false
+        assignment: filterType === 'assigned' || filterType === 'my_followups' ? 'me' : 'all',
+        showDeleted: false,
+        followUp: filterType === 'followups' || filterType === 'my_followups' ? 'due' : null,
+        city: null,
+        area: null,
+        tag: null,
     });
-    const [showFilters, setShowFilters] = useState(false);
+    const [showFilters, setShowFilters] = useState(filterType === 'followups' || filterType === 'my_followups');
     const [statuses, setStatuses] = useState([]);
+    const [filterOptions, setFilterOptions] = useState({ cities: [], areas: [], tags: [] });
+    const [optionPicker, setOptionPicker] = useState(null); // 'city' | 'area' | 'tag'
+    const [optionSearch, setOptionSearch] = useState('');
+    const [offlineSavedAt, setOfflineSavedAt] = useState(null);
 
     // Pagination states
     const [page, setPage] = useState(1);
     const [hasMore, setHasMore] = useState(true);
     const [loadingMore, setLoadingMore] = useState(false);
     const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [isExporting, setIsExporting] = useState(false);
-    const [isImporting, setIsImporting] = useState(false);
+
+    // Excel
     const [showExcelModal, setShowExcelModal] = useState(false);
+    const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+    const [isExporting, setIsExporting] = useState(false);
+    const [importJob, setImportJob] = useState(null);
+    const [importAssignee, setImportAssignee] = useState(null);
+    const pollTimer = useRef(null);
 
-    const handleDownloadTemplate = async () => {
-        setIsExporting(true);
-        try {
-            const credentials = await Keychain.getGenericPassword({ service: 'accessToken' });
-            const token = credentials ? credentials.password : null;
-            const activeCompId = await AsyncStorage.getItem('activeCompanyId');
+    // Selection + bulk assign
+    const [selectedIds, setSelectedIds] = useState([]);
+    const [showAssignModal, setShowAssignModal] = useState(null); // 'bulk' | 'import'
+    const [assignableUsers, setAssignableUsers] = useState([]);
+    const [assigning, setAssigning] = useState(false);
+    const selectionMode = selectedIds.length > 0;
 
-            const { config, fs } = ReactNativeBlobUtil;
-            const date = new Date();
-            const fileName = `contacts_template_${Math.floor(date.getTime() / 1000)}.xlsx`;
-            const tempPath = `${fs.dirs.CacheDir}/${fileName}`;
-
-            const res = await config({
-                fileCache: true,
-                path: tempPath,
-            }).fetch('GET', `${apiClient.defaults.baseURL}/people/download-template`, {
-                'Authorization': token ? `Bearer ${token}` : '',
-                'X-Company-Context': activeCompId || '',
-                'ngrok-skip-browser-warning': 'true'
-            });
-
-            // Check if we actually got a file (the binary PK... indicates an Excel file)
-            const path = res.path();
-            if (await fs.exists(path)) {
-                if (Platform.OS === 'android') {
-                    const downloadDir = fs.dirs.DownloadDir;
-                    const finalPath = `${downloadDir}/${fileName}`;
-                    
-                    // Move the file to public downloads
-                    await fs.cp(path, finalPath);
-                    
-                    // Make it visible to the system immediately
-                    await fs.scanFile([{ 
-                        path: finalPath, 
-                        mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
-                    }]);
-                    
-                    Alert.alert('Download Complete', `Template saved to your Downloads folder as:\n${fileName}`);
-                } else {
-                    // iOS standard sharing
-                    await Share.open({
-                        url: path,
-                        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                        title: 'Save Template',
-                    });
-                }
-                setShowExcelModal(false);
-            } else {
-                throw new Error('File was not saved correctly');
-            }
-        } catch (error) {
-            console.error('Download template error:', error);
-            Alert.alert('Error', 'Could not complete the download. Please check your internet connection and try again.');
-        } finally {
-            setIsExporting(false);
-        }
-    };
-
-    const handleUploadExcel = async () => {
-        try {
-            const res = await DocumentPicker.pick({
-                type: [DocumentPicker.types.xlsx],
-            });
-
-            setIsImporting(true);
-            const formData = new FormData();
-            formData.append('file', {
-                uri: res[0].uri,
-                type: res[0].type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                name: res[0].name || 'contacts.xlsx',
-            });
-
-            const uploadRes = await apiClient.post('/people/bulk-upload', formData, {
-                headers: {
-                    'Content-Type': 'multipart/form-data',
-                },
-            });
-
-            Alert.alert('Import Success', uploadRes.data.message);
-            setShowExcelModal(false);
-            fetchPeople(1, true); // Refresh list
-        } catch (err) {
-            if (DocumentPicker.isCancel(err)) {
-                // User cancelled the picker
-            } else {
-                console.error('Upload error:', err);
-                Alert.alert('Import Error', err.response?.data?.message || 'Failed to upload contacts');
-            }
-        } finally {
-            setIsImporting(false);
-        }
-    };
+    const isGlobalSuper = !currentUser?.entity_id && !activeCompanyId;
+    // Company the list belongs to, for actions that need one (assign, import, export)
+    const actionCompanyId = currentUser?.entity_id || activeCompanyId || parentStaff?.entityId || selectedFilters.companyId || null;
+    const companyHeader = !currentUser?.entity_id && actionCompanyId ? { 'X-Company-Context': actionCompanyId } : {};
+    const role = currentUser?.role;
+    const canManage = !!actionCompanyId && (role === 'ADMIN' || role === 'L1' || !currentUser?.entity_id);
+    const canExport = !!currentUser && (role === 'ADMIN' || !currentUser.entity_id);
+    const canBulkAssign = canManage && !selectedFilters.showDeleted;
 
     useEffect(() => {
-        const timer = setTimeout(() => {
-            setDebouncedSearch(search);
-        }, 500);
+        const timer = setTimeout(() => setDebouncedSearch(search), 500);
         return () => clearTimeout(timer);
     }, [search]);
+
+    useEffect(() => () => clearInterval(pollTimer.current), []);
+
+    // Query string for the current filters; shared by the list and the Excel export
+    const buildQuery = (userData, cleanActiveComp) => {
+        const params = [];
+        if (debouncedSearch) params.push(`search=${encodeURIComponent(debouncedSearch)}`);
+        if (selectedFilters.statusId) params.push(`status_id=${selectedFilters.statusId}`);
+        if (selectedFilters.showDeleted) params.push('show_deleted=true');
+        if (selectedFilters.followUp) params.push(`follow_up=${selectedFilters.followUp}`);
+        if (selectedFilters.city) params.push(`city=${encodeURIComponent(selectedFilters.city)}`);
+        if (selectedFilters.area) params.push(`area=${encodeURIComponent(selectedFilters.area)}`);
+        if (selectedFilters.tag) params.push(`tag=${encodeURIComponent(selectedFilters.tag)}`);
+        params.push(`today=${todayLocal()}`);
+
+        const globalSuper = !userData.entity_id && !cleanActiveComp;
+        if (parentStaff) {
+            params.push(`assigned_to=${parentStaff.id}`);
+        } else if (selectedFilters.assignment === 'me' && userData.id) {
+            params.push(`assigned_to=${userData.id}`);
+        } else if (selectedFilters.assignment === 'unassigned') {
+            params.push('assigned_to=null');
+        } else if (globalSuper) {
+            if (selectedFilters.l2Id) params.push(`assigned_to=${selectedFilters.l2Id}`);
+            else if (selectedFilters.l1Id) params.push(`parent_l1=${selectedFilters.l1Id}`);
+            else if (selectedFilters.adminId) params.push(`parent_admin=${selectedFilters.adminId}`);
+        }
+        return params;
+    };
+
+    const isDefaultView = () =>
+        !debouncedSearch && !parentStaff && !selectedFilters.statusId && !selectedFilters.showDeleted &&
+        !selectedFilters.followUp && !selectedFilters.city && !selectedFilters.area && !selectedFilters.tag &&
+        !selectedFilters.companyId && selectedFilters.assignment === 'all';
 
     const fetchPeople = async (pageNumber = 1, isRefreshing = false) => {
         if (pageNumber > 1) setLoadingMore(true);
@@ -155,68 +138,43 @@ const PeopleListScreen = ({ route, navigation }) => {
                 AsyncStorage.getItem('user'),
                 AsyncStorage.getItem('activeCompanyId')
             ]);
+            if (!userDataString) return;
 
-            if (userDataString) {
-                const userData = JSON.parse(userDataString);
-                setUserId(userData.id);
-                setCurrentUser(userData);
+            const userData = JSON.parse(userDataString);
+            setCurrentUser(userData);
+            const cleanActiveComp = (activeCompString === 'null' || !activeCompString) ? null : activeCompString;
+            setActiveCompanyId(cleanActiveComp);
 
-                const cleanActiveComp = (activeCompString === 'null' || !activeCompString) ? null : activeCompString;
-                setActiveCompanyId(cleanActiveComp);
+            const params = [`page=${pageNumber}`, `limit=${PAGE_SIZE}`, ...buildQuery(userData, cleanActiveComp)];
+            const headers = (selectedFilters.companyId || parentStaff?.entityId) ?
+                { 'X-Company-Context': selectedFilters.companyId || parentStaff?.entityId } : {};
 
-                let queryParams = [`page=${pageNumber}`, `limit=48`];
-                if (debouncedSearch) {
-                    queryParams.push(`search=${encodeURIComponent(debouncedSearch)}`);
-                }
-
-                if (selectedFilters.statusId) {
-                    queryParams.push(`status_id=${selectedFilters.statusId}`);
-                }
-
-                if (selectedFilters.showDeleted) {
-                    queryParams.push('show_deleted=true');
-                }
-
-                const isGlobalSuper = !userData.entity_id && !cleanActiveComp;
-
-                if (parentStaff) {
-                    queryParams.push(`assigned_to=${parentStaff.id}`);
-                } else if (selectedFilters.assignment === 'me' && userData.id) {
-                    queryParams.push(`assigned_to=${userData.id}`);
-                } else if (selectedFilters.assignment === 'unassigned') {
-                    queryParams.push(`assigned_to=null`);
-                } else if (isGlobalSuper) {
-                    if (selectedFilters.l2Id) {
-                        queryParams.push(`assigned_to=${selectedFilters.l2Id}`);
-                    } else if (selectedFilters.l1Id) {
-                        queryParams.push(`parent_l1=${selectedFilters.l1Id}`);
-                    } else if (selectedFilters.adminId) {
-                        queryParams.push(`parent_admin=${selectedFilters.adminId}`);
-                    }
-                }
-
-                let url = '/people' + (queryParams.length > 0 ? '?' + queryParams.join('&') : '');
-                const headers = (selectedFilters.companyId || parentStaff?.entityId) ?
-                    { 'X-Company-Context': selectedFilters.companyId || parentStaff?.entityId } : {};
-
-                const response = await apiClient.get(url, { headers });
-
-                // Handle new backend response format
+            try {
+                const response = await apiClient.get(`/people?${params.join('&')}`, { headers });
                 const rawData = response.data.people || [];
                 const pagination = response.data.pagination || { hasMore: false };
 
-                if (pageNumber === 1) {
-                    setPeople(rawData);
-                } else {
-                    setPeople(prev => [...prev, ...rawData]);
-                }
-
+                setPeople(prev => (pageNumber === 1 ? rawData : [...prev, ...rawData]));
+                setTotal(pagination.total ?? null);
                 setHasMore(pagination.hasMore);
                 setPage(pageNumber);
+                setOfflineSavedAt(null);
+
+                if (pageNumber === 1 && isDefaultView()) {
+                    saveOffline(OFFLINE_KEY, { people: rawData, total: pagination.total });
+                }
+            } catch (error) {
+                if (pageNumber === 1 && isOfflineError(error)) {
+                    const cached = await loadOffline(OFFLINE_KEY);
+                    if (cached) {
+                        setPeople(cached.data.people || []);
+                        setTotal(cached.data.total ?? null);
+                        setOfflineSavedAt(cached.savedAt);
+                    }
+                }
+                setHasMore(false); // Stop loading more on error to prevent loops
+                if (!isOfflineError(error)) console.error('Fetch People Error:', error);
             }
-        } catch (error) {
-            console.error('Fetch People Error:', error);
-            setHasMore(false); // Stop loading more on error to prevent loops
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -235,13 +193,14 @@ const PeopleListScreen = ({ route, navigation }) => {
     useEffect(() => {
         setPage(1);
         setHasMore(true);
+        setSelectedIds([]);
         fetchPeople(1);
     }, [parentStaff, selectedFilters, debouncedSearch, filterType]);
 
     useEffect(() => {
         if (selectedFilters.companyId) {
             apiClient.get(`/users?entity_id=${selectedFilters.companyId}&role=ADMIN&parent_id=null`)
-                .then(res => setAdmins(res.data));
+                .then(res => setAdmins(res.data)).catch(() => {});
         } else {
             setAdmins([]);
             setL1Managers([]);
@@ -252,7 +211,7 @@ const PeopleListScreen = ({ route, navigation }) => {
     useEffect(() => {
         if (selectedFilters.adminId) {
             apiClient.get(`/users?parent_id=${selectedFilters.adminId}`)
-                .then(res => setL1Managers(res.data));
+                .then(res => setL1Managers(res.data)).catch(() => {});
         } else {
             setL1Managers([]);
             setL2Supervisors([]);
@@ -262,7 +221,7 @@ const PeopleListScreen = ({ route, navigation }) => {
     useEffect(() => {
         if (selectedFilters.l1Id) {
             apiClient.get(`/users?parent_id=${selectedFilters.l1Id}`)
-                .then(res => setL2Supervisors(res.data));
+                .then(res => setL2Supervisors(res.data)).catch(() => {});
         } else {
             setL2Supervisors([]);
         }
@@ -292,6 +251,16 @@ const PeopleListScreen = ({ route, navigation }) => {
         fetchMetadata();
     }, []);
 
+    // City / area / tag choices for the company being viewed
+    useEffect(() => {
+        if (!showFilters) return;
+        const headers = (selectedFilters.companyId || parentStaff?.entityId) ?
+            { 'X-Company-Context': selectedFilters.companyId || parentStaff?.entityId } : {};
+        apiClient.get('/people/filter-options', { headers })
+            .then(res => setFilterOptions(res.data))
+            .catch(() => {});
+    }, [showFilters, selectedFilters.companyId, parentStaff, activeCompanyId]);
+
     const onRefresh = () => {
         setRefreshing(true);
         setPage(1);
@@ -300,37 +269,202 @@ const PeopleListScreen = ({ route, navigation }) => {
     };
 
     const handleLoadMore = () => {
-        if (!loadingMore && hasMore) {
+        if (!loadingMore && hasMore && !offlineSavedAt) {
             fetchPeople(page + 1);
         }
     };
 
-    // Backend already handles search, frontend filtering is unused here
-    // as the FlatList uses the 'people' state directly.
+    // ---------- Excel ----------
+    const handleDownloadTemplate = async () => {
+        setIsDownloadingTemplate(true);
+        try {
+            const fileName = `contacts_template_${Math.floor(Date.now() / 1000)}.xlsx`;
+            await downloadApiFile('/people/download-template', fileName, XLSX_MIME, companyHeader);
+            appAlert('Download Complete', `Template saved to your Downloads folder as:\n${fileName}`);
+        } catch (error) {
+            appAlert('Error', error.message || 'Could not complete the download.');
+        } finally {
+            setIsDownloadingTemplate(false);
+        }
+    };
 
+    const handleExport = async () => {
+        if (!currentUser) return;
+        setIsExporting(true);
+        try {
+            const params = buildQuery(currentUser, activeCompanyId);
+            const fileName = `contacts_${todayLocal()}_${Math.floor(Date.now() / 1000) % 100000}.xlsx`;
+            const path = await downloadApiFile(`/people/export?${params.join('&')}`, fileName, XLSX_MIME, companyHeader);
+            appAlert(
+                'Export Complete',
+                `${total ?? ''} contacts saved to Downloads as:\n${fileName}`,
+                [
+                    { text: 'OK' },
+                    { text: 'Share', onPress: () => shareFile(path, XLSX_MIME).catch(() => {}) },
+                ]
+            );
+        } catch (error) {
+            appAlert('Export failed', error.message || 'Could not export contacts.');
+        } finally {
+            setIsExporting(false);
+        }
+    };
+
+    const pollImportJob = (jobId) => {
+        clearInterval(pollTimer.current);
+        pollTimer.current = setInterval(async () => {
+            try {
+                const res = await apiClient.get(`/people/import-jobs/${jobId}`, { headers: companyHeader, skipErrorScreen: true });
+                setImportJob(res.data);
+                if (res.data.status !== 'running') {
+                    clearInterval(pollTimer.current);
+                    fetchPeople(1, true);
+                    const skippedInfo = res.data.errors?.length
+                        ? `\n\nSkipped rows (first ${Math.min(5, res.data.errors.length)}):\n` +
+                          res.data.errors.slice(0, 5).map(e => `Row ${e.row}: ${e.error}`).join('\n')
+                        : '';
+                    appAlert(res.data.status === 'done' ? 'Import Complete' : 'Import Failed', `${res.data.message}${skippedInfo}`);
+                }
+            } catch (error) {
+                if (error.response?.status === 404) {
+                    clearInterval(pollTimer.current);
+                    setImportJob(null);
+                }
+                // Network blips: keep polling
+            }
+        }, 1500);
+    };
+
+    const handleUploadExcel = async () => {
+        let res;
+        try {
+            res = await DocumentPicker.pick({ type: [DocumentPicker.types.xlsx, DocumentPicker.types.xls] });
+        } catch (err) {
+            if (!DocumentPicker.isCancel(err)) appAlert('Error', 'Could not open the file.');
+            return;
+        }
+
+        setImportJob({ status: 'uploading', processed: 0, total: 0, message: 'Uploading file...' });
+        try {
+            const formData = new FormData();
+            formData.append('file', {
+                uri: res[0].uri,
+                type: res[0].type || XLSX_MIME,
+                name: res[0].name || 'contacts.xlsx',
+            });
+            if (importAssignee) formData.append('assigned_to', importAssignee.id);
+
+            const uploadRes = await apiClient.post('/people/bulk-upload', formData, {
+                headers: { 'Content-Type': 'multipart/form-data', ...companyHeader },
+                timeout: 120000,
+            });
+            setImportJob(uploadRes.data.job || { status: 'running', processed: 0, total: 0, message: uploadRes.data.message });
+            if (uploadRes.data.job_id) pollImportJob(uploadRes.data.job_id);
+            else setImportJob(null);
+        } catch (err) {
+            setImportJob(null);
+            appAlert('Import Error', err.response?.data?.message || err.message || 'Failed to upload contacts');
+        }
+    };
+
+    // ---------- Selection + assignment ----------
+    const loadAssignableUsers = async () => {
+        try {
+            const res = await apiClient.get('/users?role=L2', { headers: companyHeader });
+            let users = res.data || [];
+            if (role === 'L1') users = users.filter(u => u.parent_id === currentUser.id);
+            // Company users may also take contacts themselves
+            const me = currentUser?.entity_id ? [{ id: currentUser.id, name: `${currentUser.name} (Me)` }] : [];
+            setAssignableUsers([...me, ...users.map(u => ({ id: u.id, name: u.name, sub: u.Parent?.name ? `L2 · under ${u.Parent.name}` : 'L2' }))]);
+        } catch (e) {
+            setAssignableUsers([]);
+        }
+    };
+
+    const openAssignModal = (purpose) => {
+        setShowAssignModal(purpose);
+        loadAssignableUsers();
+    };
+
+    const toggleSelected = (id) => {
+        setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+    };
+
+    const handleBulkAssign = async (user) => {
+        setAssigning(true);
+        try {
+            const res = await apiClient.post('/people/bulk-assign', {
+                ids: selectedIds.slice(0, 500),
+                assigned_to: user ? user.id : null,
+            }, { headers: companyHeader });
+            setShowAssignModal(null);
+            setSelectedIds([]);
+            fetchPeople(1, true);
+            appAlert('Done', res.data.message || 'Contacts updated');
+        } catch (error) {
+            appAlert('Error', error.response?.data?.message || 'Could not assign contacts');
+        } finally {
+            setAssigning(false);
+        }
+    };
+
+    const onPickAssignee = (user) => {
+        if (showAssignModal === 'import') {
+            setImportAssignee(user);
+            setShowAssignModal(null);
+            return;
+        }
+        const count = selectedIds.length;
+        appAlert(
+            user ? 'Assign contacts' : 'Unassign contacts',
+            user ? `Assign ${count} contact${count === 1 ? '' : 's'} to ${user.name}?` : `Remove the assignee from ${count} contact${count === 1 ? '' : 's'}?`,
+            [{ text: 'Cancel', style: 'cancel' }, { text: 'Yes', onPress: () => handleBulkAssign(user) }]
+        );
+    };
+
+    // ---------- Rendering ----------
     const renderItem = ({ item }) => {
         const isAssigned = !!item.assigned_to;
         const assigneeName = item.Assignee?.name || 'Unassigned';
+        const followUp = followUpInfo(item.follow_up_date);
+        const selected = selectedIds.includes(item.id);
 
         return (
             <TouchableOpacity
-                style={styles.card}
-                onPress={() => navigation.navigate('PersonDetail', {
-                    personId: item.id,
-                    entityId: item.entity_id
-                })}
+                style={[styles.card, selected && styles.cardSelected]}
+                onPress={() => (selectionMode
+                    ? toggleSelected(item.id)
+                    : navigation.navigate('PersonDetail', { personId: item.id, entityId: item.entity_id }))}
+                onLongPress={() => canBulkAssign && toggleSelected(item.id)}
+                delayLongPress={300}
             >
                 <View style={styles.cardContent}>
+                    {selectionMode && (
+                        <Icon
+                            name={selected ? 'check-circle' : 'circle'}
+                            size={22}
+                            color={selected ? Colors.primary : Colors.border}
+                            style={{ marginRight: 12 }}
+                        />
+                    )}
                     <View style={styles.infoContainer}>
-                        <Text style={styles.name}>{item.name}</Text>
-                        <Text style={styles.textId}>ID: {item.text_id || item.textId}</Text>
+                        <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
+                        {!!(item.text_id || item.textId) && (
+                            <Text style={styles.textId}>ID: {item.text_id || item.textId}</Text>
+                        )}
                         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
                             <Icon name="user" size={12} color={isAssigned ? Colors.primary : Colors.danger} />
                             <Text style={[styles.assigneeText, { color: isAssigned ? Colors.primary : Colors.danger }]}>
                                 {assigneeName}
                             </Text>
                         </View>
-                        {item.tags && Array.isArray(item.tags) && item.tags.length > 0 && (
+                        {followUp && (
+                            <View style={[styles.followUpBadge, { backgroundColor: FOLLOW_UP_COLORS[followUp.tone] + '15' }]}>
+                                <Icon name="calendar" size={11} color={FOLLOW_UP_COLORS[followUp.tone]} />
+                                <Text style={[styles.followUpText, { color: FOLLOW_UP_COLORS[followUp.tone] }]}>{followUp.label}</Text>
+                            </View>
+                        )}
+                        {Array.isArray(item.tags) && item.tags.length > 0 && (
                             <View style={styles.tagsRow}>
                                 {item.tags.map((tag, idx) => (
                                     <View key={idx} style={styles.tagChip}>
@@ -351,6 +485,16 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 <Text style={styles.unassignedText}>OPEN</Text>
                             </View>
                         )}
+                        {!!item.mobile && !selectionMode && (
+                            <TouchableOpacity
+                                style={styles.callBtn}
+                                onPress={() => callContact(item)}
+                                hitSlop={HIT_SLOP}
+                                accessibilityLabel={`Call ${item.name}`}
+                            >
+                                <Icon name="phone" size={16} color={Colors.success} />
+                            </TouchableOpacity>
+                        )}
                     </View>
                 </View>
             </TouchableOpacity>
@@ -359,42 +503,95 @@ const PeopleListScreen = ({ route, navigation }) => {
 
     const getHeaderTitle = () => {
         if (parentStaff) return `${parentStaff.name}'s Contacts`;
-        return (!currentUser?.entity_id && !activeCompanyId) ? 'Global Contacts' : 'Contacts';
+        return isGlobalSuper ? 'Global Contacts' : 'Contacts';
     };
+
+    const chip = (label, active, onPress, key) => (
+        <TouchableOpacity key={key || label} style={[styles.filterChip, active && styles.filterChipActive]} onPress={onPress}>
+            <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>{label}</Text>
+        </TouchableOpacity>
+    );
+
+    const activeFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.city, selectedFilters.area, selectedFilters.tag]
+        .filter(Boolean).length + (selectedFilters.assignment !== 'all' ? 1 : 0);
+
+    const optionList = optionPicker === 'city' ? filterOptions.cities
+        : optionPicker === 'area' ? filterOptions.areas
+            : optionPicker === 'tag' ? filterOptions.tags : [];
+    const visibleOptions = optionList.filter(o => String(o).toLowerCase().includes(optionSearch.toLowerCase()));
+
+    const importRunning = importJob && (importJob.status === 'uploading' || importJob.status === 'running');
+    const importPct = importJob?.total ? Math.round((importJob.processed / importJob.total) * 100) : 0;
 
     return (
         <View style={styles.container}>
-            <View style={styles.header}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    {parentStaff && (
-                        <TouchableOpacity onPress={() => navigation.goBack()} style={{ marginRight: 10, padding: 5 }}>
-                            <Icon name="chevron-left" size={24} color={Colors.text} />
-                        </TouchableOpacity>
-                    )}
-                    <Text style={[styles.title, parentStaff && { fontSize: 20 }]}>{getHeaderTitle()}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    {(currentUser?.role === 'ADMIN' || currentUser?.role === 'L1' || (!currentUser?.entity_id && (activeCompanyId || parentStaff?.entityId))) && (
-                        <TouchableOpacity
-                            onPress={() => setShowExcelModal(true)}
-                            style={{ marginRight: 15 }}
-                        >
-                            <MIcon name="file-excel" size={26} color={Colors.success} />
-                        </TouchableOpacity>
-                    )}
-                    <TouchableOpacity
-                        onPress={() => setShowFilters(!showFilters)}
-                        style={{ marginRight: 15 }}
-                    >
-                        <Icon name="filter" size={24} color={showFilters ? Colors.primary : Colors.textLight} />
+            {selectionMode ? (
+                <View style={[styles.header, { backgroundColor: Colors.primary + '10' }]}>
+                    <TouchableOpacity onPress={() => setSelectedIds([])} style={styles.backBtn} hitSlop={HIT_SLOP}>
+                        <Icon name="x" size={24} color={Colors.text} />
                     </TouchableOpacity>
-                    {(!currentUser?.entity_id ? !!activeCompanyId : true) && (
-                        <TouchableOpacity onPress={() => navigation.navigate('AddUpdatePerson', { parentStaff })}>
-                            <Text style={styles.addButton}>Add New</Text>
+                    <Text style={styles.title} numberOfLines={1}>{selectedIds.length} selected</Text>
+                    <View style={styles.headerActions}>
+                        <TouchableOpacity
+                            onPress={() => setSelectedIds(people.map(p => p.id).slice(0, 500))}
+                            style={styles.headerIconBtn}
+                            hitSlop={HIT_SLOP}
+                        >
+                            <Text style={styles.selectAllText}>All ({Math.min(people.length, 500)})</Text>
                         </TouchableOpacity>
-                    )}
+                        <TouchableOpacity
+                            onPress={() => openAssignModal('bulk')}
+                            style={styles.addButton}
+                            hitSlop={HIT_SLOP}
+                            accessibilityLabel="Assign selected contacts"
+                        >
+                            <Icon name="user-check" size={18} color={Colors.white} />
+                        </TouchableOpacity>
+                    </View>
                 </View>
-            </View>
+            ) : (
+                <View style={styles.header}>
+                    <TouchableOpacity
+                        onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Dashboard'))}
+                        style={styles.backBtn}
+                        hitSlop={HIT_SLOP}
+                    >
+                        <Icon name="chevron-left" size={24} color={Colors.text} />
+                    </TouchableOpacity>
+                    <Text style={styles.title} numberOfLines={1}>{getHeaderTitle()}</Text>
+                    <View style={styles.headerActions}>
+                        {(canManage || canExport) && (
+                            <TouchableOpacity
+                                onPress={() => setShowExcelModal(true)}
+                                style={styles.headerIconBtn}
+                                hitSlop={HIT_SLOP}
+                            >
+                                <MIcon name="file-excel" size={24} color={importRunning ? Colors.warning : Colors.success} />
+                            </TouchableOpacity>
+                        )}
+                        <TouchableOpacity
+                            onPress={() => setShowFilters(!showFilters)}
+                            style={styles.headerIconBtn}
+                            hitSlop={HIT_SLOP}
+                        >
+                            <Icon name="filter" size={22} color={showFilters || activeFilterCount ? Colors.primary : Colors.textLight} />
+                            {activeFilterCount > 0 && (
+                                <View style={styles.filterBadge}><Text style={styles.filterBadgeText}>{activeFilterCount}</Text></View>
+                            )}
+                        </TouchableOpacity>
+                        {(!currentUser?.entity_id ? !!activeCompanyId : true) && (
+                            <TouchableOpacity
+                                onPress={() => navigation.navigate('AddUpdatePerson', { parentStaff })}
+                                style={styles.addButton}
+                                hitSlop={HIT_SLOP}
+                                accessibilityLabel="Add new contact"
+                            >
+                                <Icon name="plus" size={20} color={Colors.white} />
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                </View>
+            )}
 
             <View style={styles.searchContainer}>
                 <TextInput
@@ -404,37 +601,46 @@ const PeopleListScreen = ({ route, navigation }) => {
                     onChangeText={setSearch}
                     placeholderTextColor={Colors.textLight}
                 />
+                <View style={styles.countRow}>
+                    <Text style={styles.countText}>
+                        {total !== null ? `${total.toLocaleString('en-IN')} contact${total === 1 ? '' : 's'}` : ' '}
+                    </Text>
+                    {canBulkAssign && !selectionMode && people.length > 0 && (
+                        <Text style={styles.hintText}>Long-press to select</Text>
+                    )}
+                </View>
             </View>
+
+            {offlineSavedAt && (
+                <View style={styles.offlineNote}>
+                    <Icon name="wifi-off" size={14} color={Colors.warning} />
+                    <Text style={styles.offlineNoteText}>Offline: showing the list saved {savedAgo(offlineSavedAt)}</Text>
+                </View>
+            )}
+
+            {importRunning && (
+                <TouchableOpacity style={styles.importBar} onPress={() => setShowExcelModal(true)}>
+                    <Text style={styles.importBarText}>
+                        {importJob.status === 'uploading' ? 'Uploading Excel file...' : `Importing contacts... ${importPct}%`}
+                    </Text>
+                    <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${importPct}%` }]} /></View>
+                </TouchableOpacity>
+            )}
 
             {showFilters && (
                 <View style={styles.globalFilters}>
-                    {/* Level 0: Assignment Filter (Always Visible) */}
+                    {/* Assignment */}
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
                         {!selectedFilters.showDeleted && (
                             <>
-                                <TouchableOpacity
-                                    style={[styles.filterChip, selectedFilters.assignment === 'all' && styles.filterChipActive]}
-                                    onPress={() => setSelectedFilters(prev => ({ ...prev, assignment: 'all' }))}
-                                >
-                                    <Text style={[styles.filterChipText, selectedFilters.assignment === 'all' && styles.filterChipTextActive]}>All Contacts</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    style={[styles.filterChip, selectedFilters.assignment === 'me' && styles.filterChipActive]}
-                                    onPress={() => setSelectedFilters(prev => ({ ...prev, assignment: 'me' }))}
-                                >
-                                    <Text style={[styles.filterChipText, selectedFilters.assignment === 'me' && styles.filterChipTextActive]}>Assigned to Me</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    style={[styles.filterChip, selectedFilters.assignment === 'unassigned' && styles.filterChipActive]}
-                                    onPress={() => setSelectedFilters(prev => ({ ...prev, assignment: 'unassigned' }))}
-                                >
-                                    <Text style={[styles.filterChipText, selectedFilters.assignment === 'unassigned' && styles.filterChipTextActive]}>Unassigned</Text>
-                                </TouchableOpacity>
+                                {chip('All Contacts', selectedFilters.assignment === 'all', () => setSelectedFilters(prev => ({ ...prev, assignment: 'all' })))}
+                                {chip('Assigned to Me', selectedFilters.assignment === 'me', () => setSelectedFilters(prev => ({ ...prev, assignment: 'me' })))}
+                                {chip('Unassigned', selectedFilters.assignment === 'unassigned', () => setSelectedFilters(prev => ({ ...prev, assignment: 'unassigned' })))}
                             </>
                         )}
 
                         {/* Special Filter for Super Admin: Show Deleted */}
-                        {!currentUser?.entity_id && !activeCompanyId && (
+                        {isGlobalSuper && (
                             <TouchableOpacity
                                 style={[styles.filterChip, selectedFilters.showDeleted && { backgroundColor: Colors.danger, borderColor: Colors.danger }]}
                                 onPress={() => setSelectedFilters(prev => ({ ...prev, showDeleted: !prev.showDeleted }))}
@@ -449,14 +655,19 @@ const PeopleListScreen = ({ route, navigation }) => {
                         )}
                     </ScrollView>
 
-                    {/* Level 0.5: Status Filter (Always Visible) */}
+                    {/* Follow-up */}
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                        <TouchableOpacity
-                            style={[styles.filterChip, !selectedFilters.statusId && styles.filterChipActive]}
-                            onPress={() => setSelectedFilters(prev => ({ ...prev, statusId: null }))}
-                        >
-                            <Text style={[styles.filterChipText, !selectedFilters.statusId && styles.filterChipTextActive]}>All Status</Text>
-                        </TouchableOpacity>
+                        {FOLLOW_UP_FILTERS.map(f => chip(
+                            f.key ? f.label : 'Any follow-up',
+                            selectedFilters.followUp === f.key,
+                            () => setSelectedFilters(prev => ({ ...prev, followUp: f.key })),
+                            `fu-${f.key}`
+                        ))}
+                    </ScrollView>
+
+                    {/* Status */}
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                        {chip('All Status', !selectedFilters.statusId, () => setSelectedFilters(prev => ({ ...prev, statusId: null })))}
                         {statuses.map(s => (
                             <TouchableOpacity
                                 key={s.id}
@@ -464,97 +675,74 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 onPress={() => setSelectedFilters(prev => ({ ...prev, statusId: s.id }))}
                             >
                                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                                    <View style={[styles.statusDot, { backgroundColor: s.color, width: 8, height: 8, borderRadius: 4, marginRight: 6 }]} />
+                                    <View style={{ backgroundColor: s.color, width: 8, height: 8, borderRadius: 4, marginRight: 6 }} />
                                     <Text style={[styles.filterChipText, selectedFilters.statusId === s.id && styles.filterChipTextActive]}>{s.name}</Text>
                                 </View>
                             </TouchableOpacity>
                         ))}
                     </ScrollView>
 
-                    {/* Hierarchy Filters (Only for Global Admins) */}
-                    {!parentStaff && !currentUser?.entity_id && !activeCompanyId && (
-                        <>
-                            {/* Level 1: Company */}
-                            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                                <TouchableOpacity
-                                    style={[styles.filterChip, !selectedFilters.companyId && styles.filterChipActive]}
-                                    onPress={() => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null }))}
-                                >
-                                    <Text style={[styles.filterChipText, !selectedFilters.companyId && styles.filterChipTextActive]}>All Companies</Text>
-                                </TouchableOpacity>
-                                {companies.map(c => (
+                    {/* City / Area / Tag pickers */}
+                    {!isGlobalSuper || selectedFilters.companyId ? (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                            {[
+                                { key: 'city', label: 'City', icon: 'map-pin' },
+                                { key: 'area', label: 'Area', icon: 'map' },
+                                { key: 'tag', label: 'Tag', icon: 'tag' },
+                            ].map(f => {
+                                const value = selectedFilters[f.key];
+                                return (
                                     <TouchableOpacity
-                                        key={c.id}
-                                        style={[styles.filterChip, selectedFilters.companyId === c.id && styles.filterChipActive]}
-                                        onPress={() => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null }))}
+                                        key={f.key}
+                                        style={[styles.filterChip, styles.pickerChip, value && styles.filterChipActive]}
+                                        onPress={() => (value
+                                            ? setSelectedFilters(prev => ({ ...prev, [f.key]: null }))
+                                            : (setOptionSearch(''), setOptionPicker(f.key)))}
                                     >
-                                        <Text style={[styles.filterChipText, selectedFilters.companyId === c.id && styles.filterChipTextActive]}>{c.name}</Text>
+                                        <Icon name={f.icon} size={12} color={value ? Colors.white : Colors.textLight} />
+                                        <Text style={[styles.filterChipText, { marginLeft: 6 }, value && styles.filterChipTextActive]} numberOfLines={1}>
+                                            {value ? `${value}` : `${f.label}`}
+                                        </Text>
+                                        <Icon name={value ? 'x' : 'chevron-down'} size={12} color={value ? Colors.white : Colors.textLight} style={{ marginLeft: 4 }} />
                                     </TouchableOpacity>
-                                ))}
-                            </ScrollView>
-                        </>
+                                );
+                            })}
+                            {activeFilterCount > 0 && chip('Clear all', false, () => setSelectedFilters(prev => ({
+                                ...prev, statusId: null, followUp: null, city: null, area: null, tag: null, assignment: 'all'
+                            })))}
+                        </ScrollView>
+                    ) : null}
+
+                    {/* Hierarchy Filters (Only for Global Admins) */}
+                    {!parentStaff && isGlobalSuper && (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                            {chip('All Companies', !selectedFilters.companyId, () => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null, city: null, area: null, tag: null })))}
+                            {companies.map(c => chip(c.name, selectedFilters.companyId === c.id,
+                                () => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null, city: null, area: null, tag: null })), c.id))}
+                        </ScrollView>
                     )}
 
-                    {/* Level 2: Admin */}
                     {selectedFilters.companyId && admins.length > 0 && (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                            <TouchableOpacity
-                                style={[styles.filterChip, !selectedFilters.adminId && styles.filterChipActive]}
-                                onPress={() => setSelectedFilters(prev => ({ ...prev, adminId: null, l1Id: null, l2Id: null }))}
-                            >
-                                <Text style={[styles.filterChipText, !selectedFilters.adminId && styles.filterChipTextActive]}>All Admins</Text>
-                            </TouchableOpacity>
-                            {admins.map(a => (
-                                <TouchableOpacity
-                                    key={a.id}
-                                    style={[styles.filterChip, selectedFilters.adminId === a.id && styles.filterChipActive]}
-                                    onPress={() => setSelectedFilters(prev => ({ ...prev, adminId: a.id, l1Id: null, l2Id: null }))}
-                                >
-                                    <Text style={[styles.filterChipText, selectedFilters.adminId === a.id && styles.filterChipTextActive]}>{a.name}</Text>
-                                </TouchableOpacity>
-                            ))}
+                            {chip('All Admins', !selectedFilters.adminId, () => setSelectedFilters(prev => ({ ...prev, adminId: null, l1Id: null, l2Id: null })))}
+                            {admins.map(a => chip(a.name, selectedFilters.adminId === a.id,
+                                () => setSelectedFilters(prev => ({ ...prev, adminId: a.id, l1Id: null, l2Id: null })), a.id))}
                         </ScrollView>
                     )}
 
-                    {/* Level 3: L1 Managers */}
                     {selectedFilters.adminId && l1Managers.length > 0 && (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                            <TouchableOpacity
-                                style={[styles.filterChip, !selectedFilters.l1Id && styles.filterChipActive]}
-                                onPress={() => setSelectedFilters(prev => ({ ...prev, l1Id: null, l2Id: null }))}
-                            >
-                                <Text style={[styles.filterChipText, !selectedFilters.l1Id && styles.filterChipTextActive]}>All L1</Text>
-                            </TouchableOpacity>
-                            {l1Managers.map(l1 => (
-                                <TouchableOpacity
-                                    key={l1.id}
-                                    style={[styles.filterChip, selectedFilters.l1Id === l1.id && styles.filterChipActive]}
-                                    onPress={() => setSelectedFilters(prev => ({ ...prev, l1Id: l1.id, l2Id: null }))}
-                                >
-                                    <Text style={[styles.filterChipText, selectedFilters.l1Id === l1.id && styles.filterChipTextActive]}>{l1.name}</Text>
-                                </TouchableOpacity>
-                            ))}
+                            {chip('All L1', !selectedFilters.l1Id, () => setSelectedFilters(prev => ({ ...prev, l1Id: null, l2Id: null })))}
+                            {l1Managers.map(l1 => chip(l1.name, selectedFilters.l1Id === l1.id,
+                                () => setSelectedFilters(prev => ({ ...prev, l1Id: l1.id, l2Id: null })), l1.id))}
                         </ScrollView>
                     )}
 
-                    {/* Level 4: L2 Supervisors */}
                     {selectedFilters.l1Id && l2Supervisors.length > 0 && (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                            <TouchableOpacity
-                                style={[styles.filterChip, !selectedFilters.l2Id && styles.filterChipActive]}
-                                onPress={() => setSelectedFilters(prev => ({ ...prev, l2Id: null }))}
-                            >
-                                <Text style={[styles.filterChipText, !selectedFilters.l2Id && styles.filterChipTextActive]}>All L2</Text>
-                            </TouchableOpacity>
-                            {l2Supervisors.map(l2 => (
-                                <TouchableOpacity
-                                    key={l2.id}
-                                    style={[styles.filterChip, selectedFilters.l2Id === l2.id && styles.filterChipActive]}
-                                    onPress={() => setSelectedFilters(prev => ({ ...prev, l2Id: l2.id }))}
-                                >
-                                    <Text style={[styles.filterChipText, selectedFilters.l2Id === l2.id && styles.filterChipTextActive]}>{l2.name}</Text>
-                                </TouchableOpacity>
-                            ))}
+                            {chip('All L2', !selectedFilters.l2Id, () => setSelectedFilters(prev => ({ ...prev, l2Id: null })))}
+                            {l2Supervisors.map(l2 => chip(l2.name, selectedFilters.l2Id === l2.id,
+                                () => setSelectedFilters(prev => ({ ...prev, l2Id: l2.id })), l2.id))}
                         </ScrollView>
                     )}
                 </View>
@@ -566,6 +754,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                 <FlatList
                     data={people}
                     renderItem={renderItem}
+                    extraData={selectedIds}
                     keyExtractor={item => item.id.toString()}
                     contentContainerStyle={styles.listContent}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -577,10 +766,90 @@ const PeopleListScreen = ({ route, navigation }) => {
                         ) : null
                     }
                     ListEmptyComponent={
-                        <Text style={styles.emptyText}>{loading ? 'Loading...' : 'No contacts found'}</Text>
+                        <Text style={styles.emptyText}>
+                            {loading ? 'Loading...' : (offlineSavedAt === null && activeFilterCount === 0 && !debouncedSearch
+                                ? 'No contacts found' : 'No contacts match these filters')}
+                        </Text>
                     }
                 />
             )}
+
+            {/* City / Area / Tag picker */}
+            <Modal visible={!!optionPicker} transparent animationType="slide" onRequestClose={() => setOptionPicker(null)}>
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.excelModalContent, { maxHeight: '75%' }]}>
+                        <View style={styles.modalHeader}>
+                            <Text style={styles.modalTitle}>
+                                {optionPicker === 'city' ? 'Filter by City' : optionPicker === 'area' ? 'Filter by Area' : 'Filter by Tag'}
+                            </Text>
+                            <TouchableOpacity onPress={() => setOptionPicker(null)}>
+                                <Icon name="x" size={24} color={Colors.text} />
+                            </TouchableOpacity>
+                        </View>
+                        <TextInput
+                            style={[styles.searchInput, { marginBottom: 12 }]}
+                            placeholder="Search..."
+                            value={optionSearch}
+                            onChangeText={setOptionSearch}
+                            placeholderTextColor={Colors.textLight}
+                        />
+                        <FlatList
+                            data={visibleOptions}
+                            keyExtractor={(o) => String(o)}
+                            keyboardShouldPersistTaps="handled"
+                            renderItem={({ item: option }) => (
+                                <TouchableOpacity
+                                    style={styles.optionRow}
+                                    onPress={() => {
+                                        setSelectedFilters(prev => ({ ...prev, [optionPicker]: option }));
+                                        setOptionPicker(null);
+                                    }}
+                                >
+                                    <Text style={styles.optionText}>{option}</Text>
+                                </TouchableOpacity>
+                            )}
+                            ListEmptyComponent={<Text style={styles.emptyText}>No values yet. Add them on contacts first.</Text>}
+                        />
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Choose an assignee (bulk assign or import) */}
+            <Modal visible={!!showAssignModal} transparent animationType="slide" onRequestClose={() => setShowAssignModal(null)}>
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.excelModalContent, { maxHeight: '75%' }]}>
+                        <View style={styles.modalHeader}>
+                            <Text style={styles.modalTitle}>
+                                {showAssignModal === 'import' ? 'Assign imported contacts to' : `Assign ${selectedIds.length} contact${selectedIds.length === 1 ? '' : 's'}`}
+                            </Text>
+                            <TouchableOpacity onPress={() => setShowAssignModal(null)}>
+                                <Icon name="x" size={24} color={Colors.text} />
+                            </TouchableOpacity>
+                        </View>
+                        {assigning ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 30 }} /> : (
+                            <FlatList
+                                data={[{ id: null, name: showAssignModal === 'import' ? 'Nobody (leave unassigned)' : 'Unassigned', sub: 'No owner' }, ...assignableUsers]}
+                                keyExtractor={(u) => String(u.id)}
+                                renderItem={({ item: u }) => (
+                                    <TouchableOpacity style={styles.optionRow} onPress={() => onPickAssignee(u.id ? u : null)}>
+                                        <Icon name={u.id ? 'user' : 'user-x'} size={18} color={u.id ? Colors.primary : Colors.textLight} />
+                                        <View style={{ marginLeft: 12, flex: 1 }}>
+                                            <Text style={styles.optionText}>{u.name}</Text>
+                                            {!!u.sub && <Text style={styles.modalBtnSub}>{u.sub}</Text>}
+                                        </View>
+                                        {showAssignModal === 'import' && (importAssignee?.id || null) === u.id && (
+                                            <Icon name="check" size={18} color={Colors.primary} />
+                                        )}
+                                    </TouchableOpacity>
+                                )}
+                                ListFooterComponent={assignableUsers.length === 0 ? (
+                                    <Text style={[styles.emptyText, { marginTop: 12 }]}>No L2 Supervisors to assign to yet.</Text>
+                                ) : null}
+                            />
+                        )}
+                    </View>
+                </View>
+            </Modal>
 
             {/* Excel Actions Modal */}
             <Modal
@@ -598,45 +867,87 @@ const PeopleListScreen = ({ route, navigation }) => {
                             </TouchableOpacity>
                         </View>
 
-                        <Text style={styles.modalDesc}>
-                            Manage your contacts efficiently by using Excel files. You can download the template and upload it back with your data.
-                        </Text>
+                        {canExport && (
+                            <TouchableOpacity
+                                style={[styles.modalBtn, { backgroundColor: Colors.indigo + '12' }]}
+                                onPress={handleExport}
+                                disabled={isExporting}
+                            >
+                                <View style={styles.modalBtnIcon}>
+                                    <Icon name="share" size={20} color={Colors.indigo} />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.modalBtnTitle, { color: Colors.indigo }]}>Export Contacts</Text>
+                                    <Text style={styles.modalBtnSub}>
+                                        {activeFilterCount || debouncedSearch ? 'The contacts matching your filters' : 'All contacts'}
+                                        {total !== null ? ` (${total.toLocaleString('en-IN')})` : ''}
+                                    </Text>
+                                </View>
+                                {isExporting && <ActivityIndicator size="small" color={Colors.indigo} />}
+                            </TouchableOpacity>
+                        )}
+
+                        {canManage && (
+                            <>
+                                <TouchableOpacity
+                                    style={[styles.modalBtn, { backgroundColor: Colors.primary + '15' }]}
+                                    onPress={handleDownloadTemplate}
+                                    disabled={isDownloadingTemplate}
+                                >
+                                    <View style={styles.modalBtnIcon}>
+                                        <Icon name="download" size={20} color={Colors.primary} />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.modalBtnTitle, { color: Colors.primary }]}>Download Template</Text>
+                                        <Text style={styles.modalBtnSub}>Get the latest Excel format</Text>
+                                    </View>
+                                    {isDownloadingTemplate && <ActivityIndicator size="small" color={Colors.primary} />}
+                                </TouchableOpacity>
+
+                                <TouchableOpacity style={styles.assignRow} onPress={() => openAssignModal('import')} disabled={importRunning}>
+                                    <Icon name="user-plus" size={16} color={Colors.textLight} />
+                                    <Text style={styles.assignRowText} numberOfLines={1}>
+                                        Assign imported contacts to: <Text style={{ fontWeight: '700', color: Colors.text }}>{importAssignee ? importAssignee.name : 'Nobody'}</Text>
+                                    </Text>
+                                    <Icon name="chevron-down" size={16} color={Colors.textLight} />
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[styles.modalBtn, { backgroundColor: Colors.success + '15' }]}
+                                    onPress={handleUploadExcel}
+                                    disabled={importRunning}
+                                >
+                                    <View style={styles.modalBtnIcon}>
+                                        <Icon name="upload" size={20} color={Colors.success} />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.modalBtnTitle, { color: Colors.success }]}>Upload Excel File</Text>
+                                        <Text style={styles.modalBtnSub}>Large files import in the background</Text>
+                                    </View>
+                                    {importRunning && <ActivityIndicator size="small" color={Colors.success} />}
+                                </TouchableOpacity>
+
+                                {importJob && (
+                                    <View style={styles.importStatus}>
+                                        <Text style={styles.importStatusText}>
+                                            {importJob.status === 'uploading' ? 'Uploading file...'
+                                                : importJob.status === 'running'
+                                                    ? `Imported ${importJob.created || 0} of ${importJob.total || '?'} rows${importJob.skipped ? ` · skipped ${importJob.skipped}` : ''}`
+                                                    : importJob.message}
+                                        </Text>
+                                        {importRunning && (
+                                            <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${importPct}%` }]} /></View>
+                                        )}
+                                    </View>
+                                )}
+                            </>
+                        )}
 
                         <TouchableOpacity
-                            style={[styles.modalBtn, { backgroundColor: Colors.primary + '15' }]}
-                            onPress={handleDownloadTemplate}
-                            disabled={isExporting}
-                        >
-                            <View style={styles.modalBtnIcon}>
-                                <Icon name="download" size={20} color={Colors.primary} />
-                            </View>
-                            <View>
-                                <Text style={[styles.modalBtnTitle, { color: Colors.primary }]}>Download Template</Text>
-                                <Text style={styles.modalBtnSub}>Get the latest Excel format</Text>
-                            </View>
-                            {isExporting && <ActivityIndicator size="small" color={Colors.primary} style={{ marginLeft: 'auto' }} />}
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            style={[styles.modalBtn, { backgroundColor: Colors.success + '15' }]}
-                            onPress={handleUploadExcel}
-                            disabled={isImporting}
-                        >
-                            <View style={styles.modalBtnIcon}>
-                                <Icon name="upload" size={20} color={Colors.success} />
-                            </View>
-                            <View>
-                                <Text style={[styles.modalBtnTitle, { color: Colors.success }]}>Upload Excel File</Text>
-                                <Text style={styles.modalBtnSub}>Import contacts from your device</Text>
-                            </View>
-                            {isImporting && <ActivityIndicator size="small" color={Colors.success} style={{ marginLeft: 'auto' }} />}
-                        </TouchableOpacity>
-
-                        <TouchableOpacity 
                             style={styles.closeModalBtn}
                             onPress={() => setShowExcelModal(false)}
                         >
-                            <Text style={styles.closeModalBtnText}>Done</Text>
+                            <Text style={styles.closeModalBtnText}>{importRunning ? 'Hide (import continues)' : 'Done'}</Text>
                         </TouchableOpacity>
                     </View>
                 </View>
@@ -652,25 +963,68 @@ const styles = StyleSheet.create({
     },
     header: {
         paddingTop: 10,
-        paddingHorizontal: 24,
+        paddingLeft: 16,
+        // Extra right padding keeps the action buttons clear of curved screen edges
+        paddingRight: 24,
         paddingBottom: 10,
         backgroundColor: Colors.white,
         flexDirection: 'row',
-        justifyContent: 'space-between',
         alignItems: 'center',
     },
+    backBtn: {
+        padding: 4,
+        marginRight: 6,
+    },
     title: {
-        fontSize: 28,
+        flex: 1, // shrink (with ellipsis) instead of pushing the actions off-screen
+        fontSize: normalize(22),
         fontWeight: '800',
         color: Colors.text,
     },
-    addButton: {
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexShrink: 0,
+        marginLeft: 8,
+    },
+    headerIconBtn: {
+        padding: 4,
+        marginRight: 10,
+    },
+    selectAllText: {
         color: Colors.primary,
         fontWeight: '700',
-        fontSize: 16,
+        fontSize: 13,
+    },
+    filterBadge: {
+        position: 'absolute',
+        top: -2,
+        right: -4,
+        backgroundColor: Colors.primary,
+        borderRadius: 8,
+        minWidth: 16,
+        height: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 3,
+    },
+    filterBadgeText: {
+        color: Colors.white,
+        fontSize: 10,
+        fontWeight: '800',
+    },
+    addButton: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: Colors.primary,
+        justifyContent: 'center',
+        alignItems: 'center',
     },
     searchContainer: {
-        padding: 16,
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 8,
         backgroundColor: Colors.white,
         borderBottomWidth: 1,
         borderBottomColor: Colors.border,
@@ -682,6 +1036,54 @@ const styles = StyleSheet.create({
         height: 48,
         fontSize: 16,
         color: Colors.text,
+    },
+    countRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        marginTop: 8,
+    },
+    countText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: Colors.textLight,
+    },
+    hintText: {
+        fontSize: 12,
+        color: Colors.textLight,
+    },
+    offlineNote: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: Colors.warning + '18',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+    },
+    offlineNoteText: {
+        color: Colors.text,
+        fontSize: 12,
+        marginLeft: 8,
+        flex: 1,
+    },
+    importBar: {
+        backgroundColor: Colors.success + '12',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+    },
+    importBarText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: Colors.success,
+        marginBottom: 6,
+    },
+    progressTrack: {
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: Colors.border,
+        overflow: 'hidden',
+    },
+    progressFill: {
+        height: 6,
+        backgroundColor: Colors.success,
     },
     listContent: {
         padding: 16,
@@ -697,6 +1099,13 @@ const styles = StyleSheet.create({
         shadowOffset: { width: 0, height: 2 },
         shadowOpacity: 0.05,
         shadowRadius: 8,
+        borderWidth: 1.5,
+        borderColor: 'transparent',
+    },
+    cardSelected: {
+        borderColor: Colors.primary,
+        // Opaque: Android draws the elevation shadow through translucent backgrounds
+        backgroundColor: '#EFF5FF',
     },
     cardContent: {
         flexDirection: 'row',
@@ -717,10 +1126,6 @@ const styles = StyleSheet.create({
         color: Colors.textLight,
         marginBottom: 2,
     },
-    mobile: {
-        fontSize: 14,
-        color: Colors.textLight,
-    },
     statusBadge: {
         paddingHorizontal: 12,
         paddingVertical: 6,
@@ -735,8 +1140,23 @@ const styles = StyleSheet.create({
         marginLeft: 4,
         fontWeight: '600',
     },
+    followUpBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 6,
+        marginTop: 6,
+    },
+    followUpText: {
+        fontSize: 11,
+        fontWeight: '700',
+        marginLeft: 4,
+    },
     badgeContainer: {
         alignItems: 'flex-end',
+        marginLeft: 8,
     },
     unassignedBadge: {
         backgroundColor: Colors.danger + '15',
@@ -751,6 +1171,15 @@ const styles = StyleSheet.create({
         fontSize: 10,
         fontWeight: '800',
         color: Colors.danger,
+    },
+    callBtn: {
+        marginTop: 10,
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: Colors.success + '15',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     globalFilters: {
         backgroundColor: Colors.white,
@@ -772,6 +1201,11 @@ const styles = StyleSheet.create({
         borderColor: Colors.border,
         marginBottom: 4,
     },
+    pickerChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        maxWidth: 200,
+    },
     filterChipActive: {
         backgroundColor: Colors.primary,
         borderColor: Colors.primary,
@@ -791,24 +1225,6 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         marginTop: 40,
         color: Colors.textLight,
-    },
-    sectionTitle: {
-        fontSize: 14,
-        fontWeight: '700',
-        color: Colors.text,
-        marginLeft: 4,
-    },
-    excelBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        borderRadius: 12,
-        marginRight: 12,
-    },
-    excelBtnText: {
-        fontSize: 13,
-        fontWeight: '700',
     },
     modalOverlay: {
         flex: 1,
@@ -832,12 +1248,8 @@ const styles = StyleSheet.create({
         fontSize: 20,
         fontWeight: '800',
         color: Colors.text,
-    },
-    modalDesc: {
-        fontSize: 14,
-        color: Colors.textLight,
-        marginBottom: 24,
-        lineHeight: 20,
+        flex: 1,
+        marginRight: 12,
     },
     modalBtn: {
         flexDirection: 'row',
@@ -863,6 +1275,45 @@ const styles = StyleSheet.create({
         fontSize: 12,
         color: Colors.textLight,
         marginTop: 2,
+    },
+    assignRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: Colors.border,
+        borderRadius: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        marginBottom: 12,
+    },
+    assignRowText: {
+        flex: 1,
+        marginHorizontal: 10,
+        fontSize: 13,
+        color: Colors.textLight,
+    },
+    importStatus: {
+        backgroundColor: Colors.background,
+        borderRadius: 12,
+        padding: 12,
+        marginBottom: 8,
+    },
+    importStatusText: {
+        fontSize: 13,
+        color: Colors.text,
+        marginBottom: 8,
+    },
+    optionRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: Colors.background,
+    },
+    optionText: {
+        fontSize: 15,
+        color: Colors.text,
+        fontWeight: '600',
     },
     closeModalBtn: {
         marginTop: 8,

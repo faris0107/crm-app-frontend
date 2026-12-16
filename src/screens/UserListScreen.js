@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, ScrollView, BackHandler } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -195,6 +195,18 @@ const UserListScreen = ({ navigation }) => {
         }
     };
 
+    // Android back button: step up one hierarchy level before leaving the screen
+    useEffect(() => {
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (navigation.isFocused() && parentTrace.length > 0) {
+                setParentTrace(prev => prev.slice(0, -1));
+                return true;
+            }
+            return false;
+        });
+        return () => sub.remove();
+    }, [navigation, parentTrace]);
+
     const renderUserItem = ({ item }) => {
         const canDrill = (item.Role?.name === 'ADMIN' || item.Role?.name === 'L1' || item.Role?.name === 'L2') && !showDeleted;
 
@@ -385,8 +397,10 @@ const UserListScreen = ({ navigation }) => {
                                 navigation.navigate('AddUser', params);
                             }}
                             style={styles.addBtn}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            accessibilityLabel="Add new user"
                         >
-                            <Icon name="plus-circle" size={24} color={Colors.primary} />
+                            <Icon name="user-plus" size={18} color={Colors.white} />
                         </TouchableOpacity>
                     )}
                 </View>
@@ -458,9 +472,21 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingTop: 10,
-        paddingHorizontal: 20,
+        paddingLeft: 16,
+        // Extra right padding keeps the action buttons clear of curved screen edges
+        paddingRight: 24,
         paddingBottom: 10,
         backgroundColor: Colors.white,
+    },
+
+    addBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: Colors.primary,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginLeft: 10,
     },
     filterContainer: {
         backgroundColor: Colors.white,
@@ -536,7 +562,7 @@ const styles = StyleSheet.create({
     trashBtnActive: { backgroundColor: Colors.primary + '15', borderRadius: 8 },
     actionIcon: { marginRight: 15, padding: 4 },
     actionIconActive: { backgroundColor: Colors.primary + '15', borderRadius: 8 },
-    headerActions: { flexDirection: 'row', alignItems: 'center' },
+    headerActions: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, marginLeft: 8 },
     roleText: {
         fontSize: 10,
         fontWeight: '700',

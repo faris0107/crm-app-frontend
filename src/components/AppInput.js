@@ -4,22 +4,28 @@ import { Colors } from '../theme/Colors';
 import { moderateScale, normalize } from '../theme/Scaling';
 import Icon from 'react-native-vector-icons/Feather';
 
-const AppInput = ({ label, value, onChangeText, placeholder, secureTextEntry, keyboardType, error }) => {
+const AppInput = ({
+    label, value, onChangeText, placeholder, secureTextEntry, keyboardType, error,
+    multiline, maxLength, autoCapitalize = 'none',
+}) => {
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
     return (
         <View style={styles.container}>
             {label && <Text style={styles.label}>{label}</Text>}
-            <View style={[styles.inputContainer, error && styles.errorBorder]}>
+            <View style={[styles.inputContainer, multiline && styles.multilineContainer, error && styles.errorBorder]}>
                 <TextInput
-                    style={styles.input}
+                    style={[styles.input, multiline && styles.multilineInput]}
                     value={value}
                     onChangeText={onChangeText}
                     placeholder={placeholder}
                     placeholderTextColor={Colors.textLight}
                     secureTextEntry={secureTextEntry && !isPasswordVisible}
                     keyboardType={keyboardType}
-                    autoCapitalize="none"
+                    autoCapitalize={autoCapitalize}
+                    multiline={multiline}
+                    maxLength={maxLength}
+                    textAlignVertical={multiline ? 'top' : 'center'}
                 />
                 {secureTextEntry && (
                     <TouchableOpacity
@@ -66,6 +72,12 @@ const styles = StyleSheet.create({
         fontSize: normalize(16),
         color: Colors.text,
         paddingVertical: Platform.OS === 'ios' ? moderateScale(12) : moderateScale(8),
+    },
+    multilineContainer: {
+        alignItems: 'flex-start',
+    },
+    multilineInput: {
+        minHeight: moderateScale(100),
     },
     iconContainer: {
         padding: moderateScale(4),

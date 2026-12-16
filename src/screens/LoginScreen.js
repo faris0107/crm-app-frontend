@@ -4,10 +4,10 @@ import { Colors } from '../theme/Colors';
 import AppInput from '../components/AppInput';
 import AppButton from '../components/AppButton';
 import apiClient from '../api/client';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Keychain from 'react-native-keychain';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import AppConfirmModal from '../components/AppConfirmModal';
+import CompanyPickerModal from '../components/CompanyPickerModal';
+import { saveSession } from '../api/session';
 
 // Replace with your Web Client ID from Google Cloud Console
 const GOOGLE_WEB_CLIENT_ID = '84393753692-23ussfo15feh1nmpflkq2357348l3rid.apps.googleusercontent.com';
@@ -25,6 +25,42 @@ const LoginScreen = ({ navigation }) => {
         });
     }, []);
 
+    // Set when the account belongs to several companies: the same login is sent
+    // again with the chosen company's entity_id
+    const [pendingLogin, setPendingLogin] = useState(null); // { endpoint, body, companies }
+    const [selectingEntityId, setSelectingEntityId] = useState(undefined);
+
+    /** Sends a login request; signs in, or asks the person to choose a company */
+    const submitLogin = async (endpoint, body) => {
+        const response = await apiClient.post(endpoint, body);
+        if (response.data.requiresCompanySelection) {
+            setPendingLogin({ endpoint, body, companies: response.data.companies });
+            return;
+        }
+        setPendingLogin(null);
+        await saveSession(response.data);
+        navigation.replace('Dashboard');
+    };
+
+    const handleCompanySelected = async (company) => {
+        setSelectingEntityId(company.entity_id);
+        try {
+            await submitLogin(pendingLogin.endpoint, { ...pendingLogin.body, entity_id: company.entity_id });
+        } catch (error) {
+            setPendingLogin(null);
+            setModalConfig({
+                visible: true,
+                title: 'Login Error',
+                message: error.response?.data?.message || 'Could not sign in to this company. Please try again.',
+                confirmText: 'OK',
+                type: 'danger',
+                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
+            });
+        } finally {
+            setSelectingEntityId(undefined);
+        }
+    };
+
     const handleLogin = async () => {
         if (!email || !password) {
             setModalConfig({
@@ -38,20 +74,7 @@ const LoginScreen = ({ navigation }) => {
         }
         setLoading(true);
         try {
-            const response = await apiClient.post('/auth/login', {
-                email,
-                password,
-            });
-            const { accessToken, refreshToken, user: userData } = response.data;
-
-            // Store tokens in Secure KeyStore/Keychain
-            await Keychain.setGenericPassword('session', accessToken, { service: 'accessToken' });
-            await Keychain.setGenericPassword('session', refreshToken, { service: 'refreshToken' });
-
-            // Non-sensitive profile data stays in AsyncStorage
-            await AsyncStorage.setItem('user', JSON.stringify(userData));
-
-            navigation.replace('Dashboard');
+            await submitLogin('/auth/login', { email: email.trim(), password });
         } catch (error) {
             setModalConfig({
                 visible: true,
@@ -79,16 +102,7 @@ const LoginScreen = ({ navigation }) => {
                 throw new Error('Google Sign-In failed: No ID Token received');
             }
 
-            const response = await apiClient.post('/auth/google-login', { idToken });
-            const { accessToken, refreshToken, user: userData } = response.data;
-
-            // Store tokens in Secure KeyStore/Keychain
-            await Keychain.setGenericPassword('session', accessToken, { service: 'accessToken' });
-            await Keychain.setGenericPassword('session', refreshToken, { service: 'refreshToken' });
-
-            await AsyncStorage.setItem('user', JSON.stringify(userData));
-
-            navigation.replace('Dashboard');
+            await submitLogin('/auth/google-login', { idToken });
         } catch (error) {
             let errorMsg = error.response?.data?.message || error.message || 'Google login failed';
             if (error.code === statusCodes.SIGN_IN_CANCELLED) {
@@ -164,6 +178,15 @@ const LoginScreen = ({ navigation }) => {
                     />
                 </View>
             </ScrollView>
+
+            <CompanyPickerModal
+                visible={!!pendingLogin}
+                companies={pendingLogin?.companies || []}
+                onSelect={handleCompanySelected}
+                onCancel={() => setPendingLogin(null)}
+                loadingEntityId={selectingEntityId}
+                title="Sign in to"
+            />
 
             <AppConfirmModal
                 visible={modalConfig.visible}

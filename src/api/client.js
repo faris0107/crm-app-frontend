@@ -88,8 +88,10 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Determine if we should show the full-screen error
-    if (!error.response || error.response.status >= 500) {
+    // Determine if we should show the full-screen error. Not when offline: the offline
+    // banner already says so, and screens fall back to their saved copy.
+    if (error.code !== 'OFFLINE' && !originalRequest?.skipErrorScreen &&
+        (!error.response || error.response.status >= 500)) {
       RootNavigation.navigate('Error', {
         message: error.message
       });

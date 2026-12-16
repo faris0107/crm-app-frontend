@@ -209,15 +209,19 @@ const AddUserScreen = ({ navigation, route }) => {
                 setModalConfig(prev => ({ ...prev, visible: false }));
                 setLoading(true);
                 try {
+                    let res;
                     if (editUser) {
-                        await apiClient.put(`/users/${editUser.id}`, formData);
+                        res = await apiClient.put(`/users/${editUser.id}`, formData);
                     } else {
-                        await apiClient.post('/users', formData);
+                        res = await apiClient.post('/users', formData);
                     }
                     setModalConfig({
                         visible: true,
                         title: 'Success',
-                        message: `User ${editUser ? 'updated' : 'created'} successfully`,
+                        // e.g. "already has an account in another company…" (the typed password is not used)
+                        message: res.data?.linked_existing_account
+                            ? res.data.message
+                            : `User ${editUser ? 'updated' : 'created'} successfully`,
                         confirmText: 'OK',
                         type: 'success',
                         onConfirm: () => {

@@ -47,11 +47,14 @@ const AddCompanyScreen = ({ navigation }) => {
                 setModalConfig(prev => ({ ...prev, visible: false }));
                 setLoading(true);
                 try {
-                    await apiClient.post('/companies', formData);
+                    const res = await apiClient.post('/companies', formData);
                     setModalConfig({
                         visible: true,
                         title: 'Success',
-                        message: 'Company and Admin created successfully',
+                        // Existing person as admin: they keep their current password
+                        message: res.data?.linked_existing_account
+                            ? res.data.message
+                            : 'Company and Admin created successfully',
                         confirmText: 'OK',
                         type: 'success',
                         onConfirm: () => {

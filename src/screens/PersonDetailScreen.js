@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Linking, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
 import AppConfirmModal from '../components/AppConfirmModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
+import { callContact, smsContact, whatsappContact } from '../utils/contactActions';
+import { followUpInfo, formatDateOnly, addDaysLocal, FOLLOW_UP_COLORS, FOLLOW_UP_PRESETS } from '../utils/dates';
+import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
+import { appAlert } from '../components/AppAlert';
 
 const PersonDetailScreen = ({ route, navigation }) => {
     const { personId, entityId } = route.params;
@@ -12,6 +16,8 @@ const PersonDetailScreen = ({ route, navigation }) => {
     const [loading, setLoading] = useState(true);
     const [currentUser, setCurrentUser] = useState(null);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [offlineSavedAt, setOfflineSavedAt] = useState(null);
+    const [savingFollowUp, setSavingFollowUp] = useState(false);
 
     const fetchDetail = async () => {
         try {
@@ -31,7 +37,17 @@ const PersonDetailScreen = ({ route, navigation }) => {
                 headers: entityId ? { 'X-Company-Context': entityId } : {}
             });
             setPerson(response.data);
+            setOfflineSavedAt(null);
+            saveOffline(`person:${personId}`, response.data);
         } catch (error) {
+            if (isOfflineError(error)) {
+                const cached = await loadOffline(`person:${personId}`);
+                if (cached) {
+                    setPerson(cached.data);
+                    setOfflineSavedAt(cached.savedAt);
+                    return;
+                }
+            }
             console.error('Fetch detail error:', error);
             setModalConfig({
                 visible: true,
@@ -52,32 +68,20 @@ const PersonDetailScreen = ({ route, navigation }) => {
         return unsubscribe;
     }, [navigation, personId]);
 
-    const handleCall = () => {
-        if (person?.mobile) {
-            Linking.openURL(`tel:${person.mobile}`);
-        } else {
-            setModalConfig({
-                visible: true,
-                title: 'Notice',
-                message: 'No mobile number available for this contact',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
+    // Sets (or clears, with null) the follow-up date straight from this screen
+    const setFollowUp = async (date) => {
+        setSavingFollowUp(true);
+        try {
+            await apiClient.put(`/people/${personId}`, { follow_up_date: date }, {
+                headers: entityId ? { 'X-Company-Context': entityId } : {}
             });
-        }
-    };
-
-    const handleWhatsApp = () => {
-        if (person?.mobile) {
-            const cleanNum = person.mobile.replace(/\D/g, '');
-            Linking.openURL(`whatsapp://send?phone=${cleanNum}`);
-        } else {
-            setModalConfig({
-                visible: true,
-                title: 'Notice',
-                message: 'No mobile number available for this contact',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
+            await fetchDetail();
+        } catch (error) {
+            appAlert('Error', isOfflineError(error)
+                ? 'You are offline. Connect to the internet to change the follow-up.'
+                : (error.response?.data?.message || 'Could not update the follow-up'));
+        } finally {
+            setSavingFollowUp(false);
         }
     };
 
@@ -98,7 +102,7 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     });
                     navigation.goBack();
                 } catch (error) {
-                    Alert.alert('Error', error.response?.data?.message || 'Failed to delete');
+                    appAlert('Error', error.response?.data?.message || 'Failed to delete');
                     setLoading(false);
                 }
             }
@@ -122,7 +126,7 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     });
                     fetchDetail(); // Refresh
                 } catch (error) {
-                    Alert.alert('Error', error.response?.data?.message || 'Failed to restore');
+                    appAlert('Error', error.response?.data?.message || 'Failed to restore');
                     setLoading(false);
                 }
             }
@@ -190,16 +194,74 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     </View>
                 </View>
 
+                {offlineSavedAt && (
+                    <View style={styles.offlineNote}>
+                        <Icon name="wifi-off" size={14} color={Colors.warning} />
+                        <Text style={styles.offlineNoteText}>Offline: showing the copy saved {savedAgo(offlineSavedAt)}</Text>
+                    </View>
+                )}
+
                 <View style={styles.actionRow}>
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#E0F2FE' }]} onPress={handleCall}>
+                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#E0F2FE' }]} onPress={() => callContact(person)}>
                         <Icon name="phone" size={18} color="#0369A1" style={{ marginBottom: 4 }} />
                         <Text style={styles.actionBtnText}>Call</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#DCFCE7' }]} onPress={handleWhatsApp}>
+                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#DCFCE7' }]} onPress={() => whatsappContact(person)}>
                         <Icon name="message-circle" size={18} color="#15803D" style={{ marginBottom: 4 }} />
                         <Text style={styles.actionBtnText}>WhatsApp</Text>
                     </TouchableOpacity>
+                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#FEF3C7' }]} onPress={() => smsContact(person)}>
+                        <Icon name="message-square" size={18} color="#B45309" style={{ marginBottom: 4 }} />
+                        <Text style={styles.actionBtnText}>SMS</Text>
+                    </TouchableOpacity>
                 </View>
+
+                {!person?.is_deleted && (
+                    <View style={styles.section}>
+                        <Text style={styles.sectionTitle}>Follow-up</Text>
+                        <View style={styles.infoCard}>
+                            {(() => {
+                                const info = followUpInfo(person?.follow_up_date);
+                                return info ? (
+                                    <View style={styles.followUpRow}>
+                                        <Icon name="calendar" size={18} color={FOLLOW_UP_COLORS[info.tone]} />
+                                        <View style={{ marginLeft: 10, flex: 1 }}>
+                                            <Text style={[styles.followUpLabel, { color: FOLLOW_UP_COLORS[info.tone] }]}>{info.label}</Text>
+                                            <Text style={styles.followUpDate}>{formatDateOnly(person.follow_up_date)}</Text>
+                                        </View>
+                                    </View>
+                                ) : (
+                                    <Text style={styles.emptyText}>No follow-up planned</Text>
+                                );
+                            })()}
+                            {canEdit && (
+                                <View style={styles.followUpChips}>
+                                    {FOLLOW_UP_PRESETS.slice(0, 4).map(p => (
+                                        <TouchableOpacity
+                                            key={p.label}
+                                            style={styles.followUpChip}
+                                            disabled={savingFollowUp || !!offlineSavedAt}
+                                            onPress={() => setFollowUp(addDaysLocal(p.days))}
+                                        >
+                                            <Text style={styles.followUpChipText}>{p.label}</Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                    {!!person?.follow_up_date && (
+                                        <TouchableOpacity
+                                            style={[styles.followUpChip, styles.followUpDone]}
+                                            disabled={savingFollowUp || !!offlineSavedAt}
+                                            onPress={() => setFollowUp(null)}
+                                        >
+                                            <Icon name="check" size={12} color={Colors.success} />
+                                            <Text style={[styles.followUpChipText, { color: Colors.success, marginLeft: 4 }]}>Done</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                    {savingFollowUp && <ActivityIndicator size="small" color={Colors.primary} style={{ marginLeft: 6 }} />}
+                                </View>
+                            )}
+                        </View>
+                    </View>
+                )}
 
                 {person?.is_deleted && (
                     <View style={styles.deleteWarning}>
@@ -211,15 +273,28 @@ const PersonDetailScreen = ({ route, navigation }) => {
                 <View style={styles.section}>
                     <Text style={styles.sectionTitle}>Information</Text>
                     <View style={styles.infoCard}>
-                        <InfoItem label="ID" value={person?.text_id || person?.textId} />
+                        <InfoItem label="ID" value={person?.text_id || person?.textId || 'N/A'} />
                         <InfoItem label="Mobile" value={person?.mobile || 'N/A'} />
                         <InfoItem label="Tags" value={renderTags()} />
                         <InfoItem label="Referred By" value={person?.referred_by || 'N/A'} />
                         <InfoItem label="Assigned To" value={person?.Assignee?.name || 'Unassigned'} />
+                        <InfoItem label="Area" value={person?.area || 'N/A'} />
+                        <InfoItem label="City" value={person?.city || 'N/A'} />
+                        <InfoItem label="State" value={person?.state || 'N/A'} />
+                        <InfoItem label="Country" value={person?.country || 'N/A'} />
                         <InfoItem label="Created At" value={formatDate(person?.created_at || person?.createdAt)} />
                         {person?.Creator?.name && <InfoItem label="Created By" value={person.Creator.name} />}
                         {person?.updated_at && <InfoItem label="Updated At" value={formatDate(person.updated_at || person.updatedAt)} />}
                         {person?.Updater?.name && <InfoItem label="Updated By" value={person.Updater.name} />}
+                    </View>
+                </View>
+
+                <View style={styles.section}>
+                    <Text style={styles.sectionTitle}>Notes</Text>
+                    <View style={styles.infoCard}>
+                        <Text style={person?.notes ? styles.notesText : styles.emptyText}>
+                            {person?.notes || 'No notes added'}
+                        </Text>
                     </View>
                 </View>
 
@@ -235,7 +310,7 @@ const PersonDetailScreen = ({ route, navigation }) => {
                                 <View style={styles.timelineContent}>
                                     <Text style={styles.timelineAction}>{item.action}</Text>
                                     <Text style={styles.timelineMeta}>
-                                        {formatDate(item.timestamp)} • By {item.User?.name || 'System'}
+                                        {formatDate(item.timestamp || item.createdAt || item.created_at)} • By {item.User?.name || 'System'}
                                     </Text>
                                 </View>
                             </View>
@@ -357,7 +432,7 @@ const styles = StyleSheet.create({
         marginBottom: 32,
     },
     actionBtn: {
-        width: '45%',
+        width: '30%',
         padding: 14,
         borderRadius: 12,
         alignItems: 'center',
@@ -395,6 +470,14 @@ const styles = StyleSheet.create({
     infoValue: {
         color: Colors.text,
         fontWeight: '600',
+        flexShrink: 1,
+        textAlign: 'right',
+        marginLeft: 12,
+    },
+    notesText: {
+        color: Colors.text,
+        fontSize: 14,
+        lineHeight: 20,
     },
     timelineItem: {
         flexDirection: 'row',
@@ -464,6 +547,57 @@ const styles = StyleSheet.create({
         color: Colors.white,
         fontSize: 16,
         fontWeight: '700',
+    },
+    offlineNote: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: Colors.warning + '15',
+        padding: 10,
+        borderRadius: 10,
+        marginBottom: 16,
+    },
+    offlineNoteText: {
+        color: Colors.text,
+        fontSize: 12,
+        marginLeft: 8,
+        flex: 1,
+    },
+    followUpRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    followUpLabel: {
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    followUpDate: {
+        fontSize: 12,
+        color: Colors.textLight,
+        marginTop: 2,
+    },
+    followUpChips: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        marginTop: 12,
+    },
+    followUpChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 16,
+        backgroundColor: Colors.primary + '12',
+        marginRight: 8,
+        marginBottom: 8,
+    },
+    followUpDone: {
+        backgroundColor: Colors.success + '15',
+    },
+    followUpChipText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: Colors.primary,
     },
     deleteWarning: {
         flexDirection: 'row',

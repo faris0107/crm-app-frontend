@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { Colors } from '../theme/Colors';
 import AppInput from '../components/AppInput';
 import AppButton from '../components/AppButton';
@@ -11,6 +11,10 @@ import AppConfirmModal from '../components/AppConfirmModal';
 import { TextInput, Platform } from 'react-native';
 import PhoneInput from 'react-native-phone-number-input';
 import { useRef } from 'react';
+import { addDaysLocal, formatDateOnly, isValidDateOnly, FOLLOW_UP_PRESETS } from '../utils/dates';
+import { appAlert } from '../components/AppAlert';
+
+const NOTES_MAX_LENGTH = 500;
 
 const parseTags = (tags) => {
     if (!tags) return [];
@@ -42,12 +46,19 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         tags: parseTags(person?.tags),
         assigned_to: person?.assigned_to || parentStaff?.id || '',
         referred_by: person?.referred_by || '',
+        notes: person?.notes || '',
+        country: person?.country || '',
+        state: person?.state || '',
+        city: person?.city || '',
+        area: person?.area || '',
+        follow_up_date: person?.follow_up_date ? String(person.follow_up_date).slice(0, 10) : '',
     });
     const [newTagText, setNewTagText] = useState('');
     const [mobileRaw, setMobileRaw] = useState('');
     const [isAddingTag, setIsAddingTag] = useState(false);
 
     const [statuses, setStatuses] = useState([]);
+    const [allUsers, setAllUsers] = useState([]);
     const [allAdmins, setAllAdmins] = useState([]);
     const [allL1, setAllL1] = useState([]);
     const [allL2, setAllL2] = useState([]);
@@ -66,7 +77,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
             if (userDataString && isEdit && person) {
                 const user = JSON.parse(userDataString);
                 if (user.role === 'L2' && person.assigned_to !== user.id) {
-                    Alert.alert('Unauthorized', 'You can only edit contacts assigned to you.');
+                    appAlert('Unauthorized', 'You can only edit contacts assigned to you.');
                     navigation.goBack();
                 }
             }
@@ -88,7 +99,11 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     effectiveEntityId = await AsyncStorage.getItem('activeCompanyId');
                 }
 
-                // No auto-assignment to allow unassigned contacts
+                // New contacts are assigned to their creator by default (company users only;
+                // a global super admin isn't part of the company, so they pick an assignee)
+                if (!isEdit && !parentStaff && parsed.entity_id) {
+                    setForm(prev => ({ ...prev, assigned_to: prev.assigned_to || parsed.id }));
+                }
             }
 
             const [sRes, uRes] = await Promise.all([
@@ -96,6 +111,13 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 apiClient.get(`/users?entity_id=${effectiveEntityId || ''}`)
             ]);
             setStatuses(sRes.data);
+
+            // New contacts default to the first status in the list
+            if (!isEdit && sRes.data.length > 0) {
+                setForm(prev => ({ ...prev, status_id: prev.status_id || sRes.data[0].id }));
+            }
+
+            setAllUsers(uRes.data);
 
             const admins = uRes.data.filter(u => u.Role?.name === 'ADMIN');
             const l1 = uRes.data.filter(u => u.Role?.name === 'L1');
@@ -152,6 +174,17 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
             }
         }
 
+        if (form.follow_up_date && !isValidDateOnly(form.follow_up_date)) {
+            setModalConfig({
+                visible: true,
+                title: 'Invalid Date',
+                message: 'Enter the follow-up date as YYYY-MM-DD (for example 2026-12-31), or pick one of the quick options.',
+                confirmText: 'OK',
+                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
+            });
+            return;
+        }
+
         if (mobileToSave && mobileToSave.trim() !== '') {
             const isValid = phoneInput.current?.isValidNumber(mobileToSave);
             if (!isValid) {
@@ -175,17 +208,32 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
             onCancel: () => setModalConfig(prev => ({ ...prev, visible: false })),
             onConfirm: async () => {
                 setModalConfig(prev => ({ ...prev, visible: false }));
-                setLoading(true);
-                try {
-                    const payload = {
+                const payload = {
                         ...form,
                         mobile: mobileToSave,
                         tags: form.tags,
                         status_id: form.status_id || null,
                         assigned_to: form.assigned_to || null,
                         referred_by: form.referred_by || null,
+                        notes: form.notes.trim() || null,
+                        country: form.country.trim() || null,
+                        state: form.state.trim() || null,
+                        city: form.city.trim() || null,
+                        area: form.area.trim() || null,
+                        follow_up_date: form.follow_up_date || null,
                     };
+                await submit(payload);
+            }
+        });
+    };
 
+    const closeModal = () => setModalConfig(prev => ({ ...prev, visible: false }));
+
+    // Saves the contact. Duplicates come back as 409 with a code:
+    // same name -> ask to save anyway; same mobile/ID -> offer to open the existing contact
+    const submit = async (payload) => {
+                setLoading(true);
+                try {
                     if (isEdit) {
                         await apiClient.put(`/people/${person.id}`, payload);
                     } else {
@@ -204,19 +252,50 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                         }
                     });
                 } catch (error) {
-                    setModalConfig({
-                        visible: true,
-                        title: 'Error',
-                        message: error.response?.data?.message || 'Failed to save',
-                        confirmText: 'OK',
-                        type: 'danger',
-                        onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-                    });
+                    const data = error.response?.data || {};
+                    if (data.code === 'DUPLICATE_NAME') {
+                        setModalConfig({
+                            visible: true,
+                            title: 'Same name exists',
+                            message: `${data.message}${data.existing?.mobile ? ` (${data.existing.mobile})` : ''}. Is this a different person? Save anyway?`,
+                            confirmText: 'Save anyway',
+                            cancelText: 'Go back',
+                            type: 'default',
+                            onCancel: closeModal,
+                            onConfirm: () => {
+                                closeModal();
+                                submit({ ...payload, allow_duplicate_name: true });
+                            }
+                        });
+                    } else if ((data.code === 'DUPLICATE_MOBILE' || data.code === 'DUPLICATE_ID') && data.existing?.id) {
+                        setModalConfig({
+                            visible: true,
+                            title: 'Already in your contacts',
+                            message: `${data.message}. Each mobile number and ID can be used once.`,
+                            confirmText: 'Open existing',
+                            cancelText: 'Edit',
+                            type: 'danger',
+                            onCancel: closeModal,
+                            onConfirm: () => {
+                                closeModal();
+                                navigation.replace('PersonDetail', { personId: data.existing.id });
+                            }
+                        });
+                    } else {
+                        setModalConfig({
+                            visible: true,
+                            title: 'Error',
+                            message: error.code === 'OFFLINE'
+                                ? 'You are offline. Connect to the internet and try again.'
+                                : (data.message || 'Failed to save'),
+                            confirmText: 'OK',
+                            type: 'danger',
+                            onConfirm: closeModal
+                        });
+                    }
                 } finally {
                     setLoading(false);
                 }
-            }
-        });
     };
 
     const isSuperAdmin = !currentUser?.entity_id;
@@ -249,21 +328,103 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         setForm(prev => ({ ...prev, tags: newTags }));
     };
 
-    const renderAssignmentHierarchy = () => {
-        // Everyone (Admin, L1, L2, SuperAdmin) can now see and use the hierarchy to assign or unassign
+    // Company users can own contacts themselves; a global super admin cannot
+    const canSelfAssign = !!currentUser?.entity_id;
+    const defaultAssignee = canSelfAssign ? currentUser.id : '';
 
+    const getAssigneeLabel = (id) => {
+        if (!id) return 'Unassigned';
+        if (id === currentUser?.id) return `${currentUser.name} (Me)`;
+        return allUsers.find(u => u.id === id)?.name
+            || (person?.assigned_to === id ? person?.Assignee?.name : null)
+            || 'Unknown user';
+    };
+
+    const renderAssignmentHierarchy = () => {
         const currentAdminId = isAdmin ? currentUser.id : selectedAdminId;
         const currentL1Id = isL1 ? currentUser.id : selectedL1Id;
 
-        let filteredL1 = allL1.filter(l1 => l1.parent_id === currentAdminId);
-        let filteredL2 = allL2.filter(l2 => l2.parent_id === currentL1Id);
+        const filteredL1 = allL1.filter(l1 => l1.parent_id === currentAdminId);
+        const filteredL2 = allL2.filter(l2 => l2.parent_id === currentL1Id);
 
+        // L2: contacts they create or edit are always theirs
         if (isL2) {
-            filteredL2 = filteredL2.filter(l2 => l2.id === currentUser.id);
+            return (
+                <>
+                    <Text style={styles.label}>Assigned To</Text>
+                    <View style={[styles.dropdown, { backgroundColor: Colors.border + '30' }]}>
+                        <Text style={styles.dropdownValue}>{getAssigneeLabel(currentUser.id)}</Text>
+                        <Icon name="lock" size={16} color={Colors.textLight} />
+                    </View>
+                </>
+            );
         }
 
+        // L1: themselves (default) or one of their own L2s
+        if (isL1) {
+            const options = [currentUser, ...filteredL2];
+            return (
+                <>
+                    <Text style={styles.label}>Assigned To</Text>
+                    <TouchableOpacity style={styles.dropdown} onPress={() => toggleDropdown('l2')}>
+                        <Text style={styles.dropdownValue}>{getAssigneeLabel(form.assigned_to)}</Text>
+                        <Icon name={dropdowns.l2 ? "chevron-up" : "chevron-down"} size={20} color={Colors.textLight} />
+                    </TouchableOpacity>
+                    {dropdowns.l2 && (
+                        <View style={styles.dropdownContent}>
+                            {options.map(u => (
+                                <TouchableOpacity
+                                    key={u.id}
+                                    style={styles.dropdownItem}
+                                    onPress={() => {
+                                        setForm(prev => ({ ...prev, assigned_to: u.id }));
+                                        toggleDropdown(null);
+                                    }}
+                                >
+                                    <Text style={styles.itemText}>
+                                        {u.id === currentUser.id ? `${u.name} (Me)` : `${u.name} · L2`}
+                                    </Text>
+                                    {form.assigned_to === u.id && <Icon name="check" size={16} color={Colors.primary} />}
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                    )}
+                </>
+            );
+        }
+
+        // Admin / Super Admin: drill down Admin -> L1 -> L2
         return (
             <>
+                <Text style={styles.label}>Assigned To</Text>
+                <View style={[styles.dropdown, styles.assigneeSummary]}>
+                    <Text style={styles.dropdownValue}>{getAssigneeLabel(form.assigned_to)}</Text>
+                    <View style={{ flexDirection: 'row' }}>
+                        {canSelfAssign && form.assigned_to !== currentUser.id && (
+                            <TouchableOpacity
+                                onPress={() => {
+                                    setSelectedL1Id(null);
+                                    setForm(prev => ({ ...prev, assigned_to: currentUser.id }));
+                                }}
+                            >
+                                <Text style={styles.assignMeText}>Assign to me</Text>
+                            </TouchableOpacity>
+                        )}
+                        {!!form.assigned_to && (
+                            <TouchableOpacity
+                                style={{ marginLeft: 14 }}
+                                onPress={() => {
+                                    setSelectedL1Id(null);
+                                    setForm(prev => ({ ...prev, assigned_to: '' }));
+                                }}
+                            >
+                                <Text style={[styles.assignMeText, { color: Colors.textLight }]}>Unassign</Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                </View>
+                <Text style={styles.hintText}>Or assign to an L2 Supervisor:</Text>
+
                 {/* 1. Admin Select (Only for SuperAdmin) */}
                 {!isAdmin && !isL1 && (
                     <>
@@ -283,7 +444,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                                         onPress={() => {
                                             setSelectedAdminId(a.id);
                                             setSelectedL1Id(null);
-                                            setForm(prev => ({ ...prev, assigned_to: '' }));
+                                            setForm(prev => ({ ...prev, assigned_to: defaultAssignee }));
                                             toggleDropdown(null);
                                         }}
                                     >
@@ -318,7 +479,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                                         style={styles.dropdownItem}
                                         onPress={() => {
                                             setSelectedL1Id(l.id);
-                                            setForm(prev => ({ ...prev, assigned_to: '' }));
+                                            setForm(prev => ({ ...prev, assigned_to: defaultAssignee }));
                                             toggleDropdown(null);
                                         }}
                                     >
@@ -341,7 +502,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     disabled={!currentL1Id}
                 >
                     <Text style={[styles.dropdownValue, !currentL1Id && { color: Colors.textLight }]}>
-                        {form.assigned_to ? allL2.find(l => l.id === form.assigned_to)?.name : (currentL1Id ? 'Choose L2' : 'Select L1 First')}
+                        {allL2.find(l => l.id === form.assigned_to)?.name || (currentL1Id ? 'Choose L2' : 'Select L1 First')}
                     </Text>
                     <Icon name={dropdowns.l2 ? "chevron-up" : "chevron-down"} size={20} color={Colors.textLight} />
                 </TouchableOpacity>
@@ -443,6 +604,40 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
 
                 {renderAssignmentHierarchy()}
 
+                <Text style={styles.label}>Follow-up Date</Text>
+                <View style={styles.followUpChips}>
+                    {FOLLOW_UP_PRESETS.map(p => {
+                        const value = addDaysLocal(p.days);
+                        const active = form.follow_up_date === value;
+                        return (
+                            <TouchableOpacity
+                                key={p.label}
+                                style={[styles.followUpChip, active && styles.followUpChipActive]}
+                                onPress={() => setForm(prev => ({ ...prev, follow_up_date: value }))}
+                            >
+                                <Text style={[styles.followUpChipText, active && { color: Colors.white }]}>{p.label}</Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                    {!!form.follow_up_date && (
+                        <TouchableOpacity
+                            style={[styles.followUpChip, { backgroundColor: Colors.border }]}
+                            onPress={() => setForm(prev => ({ ...prev, follow_up_date: '' }))}
+                        >
+                            <Text style={[styles.followUpChipText, { color: Colors.textLight }]}>Clear</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+                <AppInput
+                    value={form.follow_up_date}
+                    onChangeText={(v) => setForm(prev => ({ ...prev, follow_up_date: v.replace(/[^\d-]/g, '').slice(0, 10) }))}
+                    placeholder="Or type a date: YYYY-MM-DD"
+                    keyboardType="numbers-and-punctuation"
+                />
+                {isValidDateOnly(form.follow_up_date) && (
+                    <Text style={styles.hintText}>Follow up on {formatDateOnly(form.follow_up_date)}</Text>
+                )}
+
                 <View style={styles.divider} />
 
                 <Text style={styles.label}>Tags</Text>
@@ -486,6 +681,51 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     placeholder="Enter who referred this contact"
                 />
 
+                <View style={styles.divider} />
+                <Text style={styles.sectionHeading}>Location</Text>
+
+                <AppInput
+                    label="Country"
+                    value={form.country}
+                    onChangeText={(v) => setForm({ ...form, country: v })}
+                    placeholder="e.g. India"
+                    autoCapitalize="words"
+                />
+                <AppInput
+                    label="State"
+                    value={form.state}
+                    onChangeText={(v) => setForm({ ...form, state: v })}
+                    placeholder="e.g. Tamil Nadu"
+                    autoCapitalize="words"
+                />
+                <AppInput
+                    label="City"
+                    value={form.city}
+                    onChangeText={(v) => setForm({ ...form, city: v })}
+                    placeholder="e.g. Chennai"
+                    autoCapitalize="words"
+                />
+                <AppInput
+                    label="Area"
+                    value={form.area}
+                    onChangeText={(v) => setForm({ ...form, area: v })}
+                    placeholder="e.g. T. Nagar"
+                    autoCapitalize="words"
+                />
+
+                <View style={styles.divider} />
+
+                <AppInput
+                    label="Notes"
+                    value={form.notes}
+                    onChangeText={(v) => setForm({ ...form, notes: v })}
+                    placeholder="Add notes about this contact"
+                    multiline
+                    maxLength={NOTES_MAX_LENGTH}
+                    autoCapitalize="sentences"
+                />
+                <Text style={styles.charCount}>{form.notes.length}/{NOTES_MAX_LENGTH}</Text>
+
                 <View style={{ height: 40 }} />
 
                 {isEdit && person && (
@@ -519,6 +759,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 title={modalConfig.title}
                 message={modalConfig.message}
                 confirmText={modalConfig.confirmText}
+                cancelText={modalConfig.cancelText}
                 type={modalConfig.type}
                 onConfirm={modalConfig.onConfirm}
                 onCancel={modalConfig.onCancel}
@@ -542,6 +783,27 @@ const styles = StyleSheet.create({
     headerBtn: { padding: 4 },
     title: { fontSize: normalize(18), fontWeight: '700', color: Colors.text },
     content: { padding: 24 },
+    followUpChips: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        marginBottom: 4,
+    },
+    followUpChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 16,
+        backgroundColor: Colors.primary + '12',
+        marginRight: 8,
+        marginBottom: 8,
+    },
+    followUpChipActive: {
+        backgroundColor: Colors.primary,
+    },
+    followUpChipText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: Colors.primary,
+    },
     label: {
         fontSize: 14,
         fontWeight: '700',
@@ -657,6 +919,33 @@ const styles = StyleSheet.create({
         opacity: 0.5,
     },
     saveBtn: { marginTop: 20, marginBottom: 20 },
+    sectionHeading: {
+        fontSize: 16,
+        fontWeight: '800',
+        color: Colors.text,
+        marginLeft: 4,
+    },
+    charCount: {
+        fontSize: 11,
+        color: Colors.textLight,
+        textAlign: 'right',
+        marginRight: 4,
+    },
+    assigneeSummary: {
+        backgroundColor: Colors.primary + '08',
+        borderColor: Colors.primary + '40',
+    },
+    assignMeText: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: Colors.primary,
+    },
+    hintText: {
+        fontSize: 12,
+        color: Colors.textLight,
+        marginTop: 8,
+        marginLeft: 4,
+    },
     auditContainer: {
         marginTop: 10,
         padding: 15,

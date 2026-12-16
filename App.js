@@ -22,12 +22,16 @@ import AddUserScreen from './src/screens/AddUserScreen';
 import UserDetailScreen from './src/screens/UserDetailScreen';
 
 import RestoreUserScreen from './src/screens/RestoreUserScreen';
+import TeamPerformanceScreen from './src/screens/TeamPerformanceScreen';
+import { AppAlertHost } from './src/components/AppAlert';
 
 const Stack = createStackNavigator();
 
 import { navigationRef } from './src/navigation/RootNavigation';
 
 import BootSplash from "react-native-bootsplash";
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { Colors } from './src/theme/Colors';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
@@ -57,6 +61,9 @@ const App = () => {
 
     if (!initialRoute) return null; // Wait for auth check
     return (
+        <SafeAreaProvider>
+        {/* Keeps every screen clear of notches, curved edges and system bars */}
+        <SafeAreaView style={{ flex: 1, backgroundColor: Colors.white }} edges={['top', 'left', 'right', 'bottom']}>
         <NavigationContainer
             ref={navigationRef}
             onReady={() => {
@@ -64,6 +71,7 @@ const App = () => {
             }}
         >
             <OfflineBanner />
+            <AppAlertHost />
             <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false }}>
                 <Stack.Screen name="Login" component={LoginScreen} />
                 <Stack.Screen name="Dashboard" component={DashboardScreen} />
@@ -84,8 +92,11 @@ const App = () => {
                 <Stack.Screen name="AddUser" component={AddUserScreen} />
                 <Stack.Screen name="UserDetail" component={UserDetailScreen} />
                 <Stack.Screen name="RestoreUser" component={RestoreUserScreen} />
+                <Stack.Screen name="TeamPerformance" component={TeamPerformanceScreen} />
             </Stack.Navigator>
         </NavigationContainer>
+        </SafeAreaView>
+        </SafeAreaProvider>
     );
 };
 

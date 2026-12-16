@@ -6,14 +6,43 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import CompanyPickerModal from '../components/CompanyPickerModal';
+import { fetchMyCompanies, switchCompany } from '../api/session';
+import { todayLocal } from '../utils/dates';
+import { saveOffline, loadOffline, isOfflineError } from '../utils/offlineCache';
 
 const DashboardScreen = ({ navigation }) => {
     const [user, setUser] = useState(null);
-    const [stats, setStats] = useState({ total: 0, assigned: 0, companies: 0, users: 0 });
+    const [stats, setStats] = useState({ total: 0, assigned: 0, companies: 0, users: 0, followUps: 0 });
     const [recentPeople, setRecentPeople] = useState([]);
     const [refreshing, setRefreshing] = useState(false);
     const [activeCompany, setActiveCompany] = useState(null);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [companies, setCompanies] = useState([]);
+    const [showCompanyPicker, setShowCompanyPicker] = useState(false);
+    const [switchingEntityId, setSwitchingEntityId] = useState(undefined);
+
+    const handleSwitchCompany = async (company) => {
+        setSwitchingEntityId(company.entity_id);
+        try {
+            await switchCompany(company.entity_id);
+            setShowCompanyPicker(false);
+            // Reset the stack so no screen keeps the previous company's data
+            navigation.reset({ index: 0, routes: [{ name: 'Dashboard' }] });
+        } catch (error) {
+            setShowCompanyPicker(false);
+            setModalConfig({
+                visible: true,
+                title: 'Switch Company',
+                message: error.response?.data?.message || 'Could not switch company. Please try again.',
+                confirmText: 'OK',
+                type: 'danger',
+                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
+            });
+        } finally {
+            setSwitchingEntityId(undefined);
+        }
+    };
 
     const loadData = async () => {
         try {
@@ -21,6 +50,7 @@ const DashboardScreen = ({ navigation }) => {
             if (!userDataString) return;
             const userData = JSON.parse(userDataString);
             setUser(userData);
+            setCompanies(await fetchMyCompanies());
 
             const activeCompId = await AsyncStorage.getItem('activeCompanyId');
             const activeCompName = await AsyncStorage.getItem('activeCompanyName');
@@ -43,59 +73,52 @@ const DashboardScreen = ({ navigation }) => {
                 });
             } else {
                 // Particular Company Stats
-                let peopleRes;
-                let usersRes = { data: [] };
+                // Everyone sees all company contacts; "assigned" uses the server-side total
+                // rather than counting only the first page of results
+                // Follow-ups due (today + overdue): staff see their own, admins the whole company
+                const ownFollowUps = userData.role === 'L1' || userData.role === 'L2';
+                const followUpQuery = `/people?follow_up=due&today=${todayLocal()}&limit=1${ownFollowUps ? `&assigned_to=${userData.id}` : ''}`;
+                const [peopleRes, assignedRes, usersRes, followUpRes] = await Promise.all([
+                    apiClient.get('/people?limit=5'),
+                    apiClient.get(`/people?assigned_to=${userData.id}&limit=1`),
+                    // L2 don't have a team, so skip the users list for them
+                    userData.role === 'L2' ? Promise.resolve({ data: [] }) : apiClient.get('/users?inactive=all'),
+                    apiClient.get(followUpQuery).catch(() => ({ data: {} }))
+                ]);
 
-                if (userData.role === 'L2') {
-                    // L2 don't have permission to see users list
-                    peopleRes = await apiClient.get('/people');
-                } else {
-                    [peopleRes, usersRes] = await Promise.all([
-                        apiClient.get('/people'),
-                        apiClient.get('/users?inactive=all')
-                    ]);
-                }
-
-                const allPeople = peopleRes.data?.people || (Array.isArray(peopleRes.data) ? peopleRes.data : []);
-                const totalPeopleCount = peopleRes.data?.pagination?.total ?? allPeople.length;
+                const recent = peopleRes.data?.people || [];
                 const allUsersList = usersRes.data || [];
 
-                let filteredPeople = allPeople;
                 let filteredTeam = [];
-
-                if (userData.role === 'L2') {
-                    // L2 Supervisors only see their OWN contacts
-                    filteredPeople = allPeople.filter(p => p.assigned_to === userData.id);
-                    filteredTeam = [];
-                } else if (userData.role === 'L1') {
-                    // L1 Managers see L2s under them
+                if (userData.role === 'L1') {
+                    // L1 Managers: L2s under them
                     filteredTeam = allUsersList.filter(u => u.parent_id === userData.id);
-                    const l2Ids = filteredTeam.map(u => u.id);
-                    // L1 see contacts assigned to their L2s
-                    filteredPeople = allPeople.filter(p => l2Ids.includes(p.assigned_to));
                 } else if (userData.role === 'ADMIN') {
-                    // Admin see L1s under them
-                    const l1Users = allUsersList.filter(u => u.parent_id === userData.id);
-                    filteredTeam = l1Users;
-
-                    const l1Ids = l1Users.map(u => u.id);
-                    const l2Users = allUsersList.filter(u => l1Ids.includes(u.parent_id));
-                    const l2Ids = l2Users.map(u => u.id);
-
-                    // Admin see contacts assigned to the L2s in their hierarchy
-                    filteredPeople = allPeople.filter(p => l2Ids.includes(p.assigned_to));
+                    // Admin: L1s under them
+                    filteredTeam = allUsersList.filter(u => u.parent_id === userData.id);
                 }
 
-                setStats({
-                    total: totalPeopleCount,
-                    assigned: allPeople.filter(p => p.assigned_to === userData.id).length,
-                    users: filteredTeam.length
-                });
+                const companyStats = {
+                    total: peopleRes.data?.pagination?.total ?? recent.length,
+                    assigned: assignedRes.data?.pagination?.total ?? 0,
+                    users: filteredTeam.length,
+                    followUps: followUpRes.data?.pagination?.total ?? 0
+                };
+                setStats(companyStats);
 
-                // Top 5 recent contacts
-                setRecentPeople(filteredPeople.slice(0, 5));
+                // Top 5 most recent contacts (server returns newest first)
+                setRecentPeople(recent.slice(0, 5));
+                saveOffline('dashboard', { stats: companyStats, recent: recent.slice(0, 5) });
             }
         } catch (error) {
+            if (isOfflineError(error)) {
+                const cached = await loadOffline('dashboard');
+                if (cached) {
+                    setStats(cached.data.stats);
+                    setRecentPeople(cached.data.recent || []);
+                }
+                return;
+            }
             console.error('Fetch error:', error);
         }
     };
@@ -144,6 +167,14 @@ const DashboardScreen = ({ navigation }) => {
                 <View style={{ flex: 1 }}>
                     <Text style={styles.greeting} numberOfLines={1}>{displayWorkspace}</Text>
                     <Text style={styles.userName}>{user?.name || 'User'}</Text>
+                    {companies.length > 1 && !activeCompany && (
+                        <TouchableOpacity style={styles.exitContextBtn} onPress={() => setShowCompanyPicker(true)}>
+                            <Icon name="repeat" size={10} color={Colors.primary} />
+                            <Text style={[styles.exitContextText, { color: Colors.primary }]}>
+                                Switch company ({companies.length})
+                            </Text>
+                        </TouchableOpacity>
+                    )}
                     {activeCompany && (
                         <TouchableOpacity style={styles.exitContextBtn} onPress={handleExitCompanyView}>
                             <Icon name="log-out" size={10} color={Colors.danger} />
@@ -223,6 +254,38 @@ const DashboardScreen = ({ navigation }) => {
                         </>
                     )}
                 </View>
+
+                {isCompanyView && user?.role === 'L1' && (
+                    <View style={styles.statsRow}>
+                        <StatCard
+                            title="Assigned to Me"
+                            value={stats.assigned || 0}
+                            color={Colors.success}
+                            icon="user"
+                            onPress={() => navigation.navigate('PeopleList', { filter: 'assigned' })}
+                        />
+                        <StatCard
+                            title="My Follow-ups"
+                            value={stats.followUps || 0}
+                            color={stats.followUps ? Colors.danger : Colors.warning}
+                            icon="calendar"
+                            onPress={() => navigation.navigate('PeopleList', { filter: 'my_followups' })}
+                        />
+                    </View>
+                )}
+
+                {isCompanyView && user?.role !== 'L1' && (
+                    <View style={styles.statsRow}>
+                        <StatCard
+                            title={user?.role === 'L2' ? 'My Follow-ups Due' : 'Follow-ups Due (today & overdue)'}
+                            value={stats.followUps || 0}
+                            color={stats.followUps ? Colors.danger : Colors.warning}
+                            icon="calendar"
+                            fullWidth
+                            onPress={() => navigation.navigate('PeopleList', { filter: user?.role === 'L2' ? 'my_followups' : 'followups' })}
+                        />
+                    </View>
+                )}
 
                 {!isCompanyView && (
                     <View style={styles.statsRow}>
@@ -304,6 +367,16 @@ const DashboardScreen = ({ navigation }) => {
                                         </View>
                                         <Text style={styles.actionText}>Users</Text>
                                     </TouchableOpacity>
+
+                                    <TouchableOpacity
+                                        style={styles.actionCard}
+                                        onPress={() => navigation.navigate('TeamPerformance')}
+                                    >
+                                        <View style={[styles.actionIcon, { backgroundColor: '#FCE7F3' }]}>
+                                            <Icon name="bar-chart-2" size={20} color="#DB2777" />
+                                        </View>
+                                        <Text style={styles.actionText}>Team Performance</Text>
+                                    </TouchableOpacity>
                                 </>
                             ) : (
                                 <>
@@ -358,6 +431,16 @@ const DashboardScreen = ({ navigation }) => {
                     )}
                 </View>
             </ScrollView>
+
+            <CompanyPickerModal
+                visible={showCompanyPicker}
+                companies={companies}
+                currentEntityId={user?.entity_id}
+                onSelect={handleSwitchCompany}
+                onCancel={() => setShowCompanyPicker(false)}
+                loadingEntityId={switchingEntityId}
+                title="Switch company"
+            />
 
             <AppConfirmModal
                 visible={modalConfig.visible}

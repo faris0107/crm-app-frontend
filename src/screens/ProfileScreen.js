@@ -1,20 +1,75 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
 import { Colors } from '../theme/Colors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
 import AppConfirmModal from '../components/AppConfirmModal';
+import CompanyPickerModal from '../components/CompanyPickerModal';
+import { fetchMyCompanies, switchCompany } from '../api/session';
+import { downloadApiFile, shareFile } from '../api/download';
+import { appAlert } from '../components/AppAlert';
 
 const ProfileScreen = ({ navigation }) => {
     const [user, setUser] = useState(null);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
 
+    const [companies, setCompanies] = useState([]);
+    const [showCompanyPicker, setShowCompanyPicker] = useState(false);
+    const [switchingEntityId, setSwitchingEntityId] = useState(undefined);
+    const [backingUp, setBackingUp] = useState(false);
+
+    // Full database backup (system admins). Keep the file somewhere safe, e.g. Google Drive.
+    const handleBackup = async () => {
+        setBackingUp(true);
+        try {
+            const d = new Date();
+            const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            const fileName = `crm-backup-${stamp}-${d.getHours()}${String(d.getMinutes()).padStart(2, '0')}.ndjson.gz`;
+            const path = await downloadApiFile('/backup/download', fileName, 'application/gzip');
+            appAlert(
+                'Backup saved',
+                `Saved to Downloads as:\n${fileName}\n\nCopy it to Google Drive or your computer so it is safe even if this phone is lost.`,
+                [
+                    { text: 'OK' },
+                    { text: 'Share', onPress: () => shareFile(path, 'application/gzip').catch(() => {}) },
+                ]
+            );
+        } catch (error) {
+            appAlert('Backup failed', error.message || 'Could not download the backup.');
+        } finally {
+            setBackingUp(false);
+        }
+    };
+
     useEffect(() => {
         (async () => {
             const data = await AsyncStorage.getItem('user');
             if (data) setUser(JSON.parse(data));
+            setCompanies(await fetchMyCompanies());
         })();
     }, []);
+
+    const handleSwitchCompany = async (company) => {
+        setSwitchingEntityId(company.entity_id);
+        try {
+            await switchCompany(company.entity_id);
+            setShowCompanyPicker(false);
+            // Start fresh in the new company so no screen keeps the old company's data
+            navigation.reset({ index: 0, routes: [{ name: 'Dashboard' }] });
+        } catch (error) {
+            setShowCompanyPicker(false);
+            setModalConfig({
+                visible: true,
+                title: 'Switch Company',
+                message: error.response?.data?.message || 'Could not switch company. Please try again.',
+                confirmText: 'OK',
+                type: 'danger',
+                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
+            });
+        } finally {
+            setSwitchingEntityId(undefined);
+        }
+    };
 
     const handleLogout = async () => {
         setModalConfig({
@@ -46,7 +101,7 @@ const ProfileScreen = ({ navigation }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <View style={styles.content}>
+            <ScrollView contentContainerStyle={styles.content}>
                 <View style={styles.profileCard}>
                     <View style={styles.avatar} />
                     <Text style={styles.name}>{user?.name}</Text>
@@ -56,6 +111,15 @@ const ProfileScreen = ({ navigation }) => {
                         <Text style={styles.roleText}>{user?.role}</Text>
                     </View>
                 </View>
+
+                {companies.length > 1 && (
+                    <TouchableOpacity
+                        style={styles.actionBtn}
+                        onPress={() => setShowCompanyPicker(true)}
+                    >
+                        <Text style={styles.actionBtnText}>Switch Company ({companies.length})</Text>
+                    </TouchableOpacity>
+                )}
 
                 <TouchableOpacity
                     style={styles.actionBtn}
@@ -86,14 +150,25 @@ const ProfileScreen = ({ navigation }) => {
                         >
                             <Text style={styles.adminOptionText}>Manage Statuses</Text>
                         </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.adminOption, { flexDirection: 'row', alignItems: 'center' }]}
+                            onPress={handleBackup}
+                            disabled={backingUp}
+                        >
+                            <Text style={[styles.adminOptionText, { flex: 1 }]}>Download Full Backup</Text>
+                            {backingUp && <ActivityIndicator size="small" color={Colors.primary} />}
+                        </TouchableOpacity>
                     </View>
                 )}
 
                 {user?.entity_id && user?.role === 'ADMIN' && (
                     <View style={styles.adminSection}>
                         <Text style={styles.adminTitle}>Admin Controls</Text>
-                        <TouchableOpacity style={styles.adminOption}>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('UserList')}>
                             <Text style={styles.adminOptionText}>Manage Users</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('TeamPerformance')}>
+                            <Text style={styles.adminOptionText}>Team Performance</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={styles.adminOption}
@@ -103,7 +178,17 @@ const ProfileScreen = ({ navigation }) => {
                         </TouchableOpacity>
                     </View>
                 )}
-            </View>
+            </ScrollView>
+
+            <CompanyPickerModal
+                visible={showCompanyPicker}
+                companies={companies}
+                currentEntityId={user?.entity_id}
+                onSelect={handleSwitchCompany}
+                onCancel={() => setShowCompanyPicker(false)}
+                loadingEntityId={switchingEntityId}
+                title="Switch company"
+            />
 
             <AppConfirmModal
                 visible={modalConfig.visible}
