@@ -6,6 +6,7 @@ import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
 import { FieldLabel, FieldError } from '../components/FormField';
+import { SkeletonList } from '../components/Skeleton';
 
 const ManageRolesScreen = ({ navigation }) => {
     const [roles, setRoles] = useState([]);
@@ -14,6 +15,7 @@ const ManageRolesScreen = ({ navigation }) => {
     const [editingRole, setEditingRole] = useState(null);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
     const [nameError, setNameError] = useState('');
+    const [loadingRoles, setLoadingRoles] = useState(true);
 
     const fetchRoles = async () => {
         try {
@@ -21,6 +23,8 @@ const ManageRolesScreen = ({ navigation }) => {
             setRoles(response.data);
         } catch (error) {
             console.error('Failed to fetch roles:', error);
+        } finally {
+            setLoadingRoles(false);
         }
     };
 
@@ -191,13 +195,13 @@ const ManageRolesScreen = ({ navigation }) => {
                 </View>
             </View>
 
-            <FlatList
+            {loadingRoles ? <SkeletonList variant="person" count={4} /> : <FlatList
                 data={roles}
                 renderItem={renderItem}
                 keyExtractor={item => item.id}
                 contentContainerStyle={styles.list}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-            />
+            />}
 
             <AppConfirmModal
                 visible={modalConfig.visible}

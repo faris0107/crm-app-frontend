@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
 import apiClient from '../api/client';
+import { SkeletonList } from '../components/Skeleton';
 import { Colors } from '../theme/Colors';
 import { normalize } from '../theme/Scaling';
 import { todayLocal } from '../utils/dates';
@@ -152,7 +153,7 @@ const TeamPerformanceScreen = ({ navigation }) => {
             </View>
 
             {loading ? (
-                <ActivityIndicator style={{ marginTop: 40 }} color={Colors.primary} />
+                <SkeletonList variant="team" count={5} />
             ) : error && !data ? (
                 <View style={styles.center}>
                     <Text style={styles.errorText}>{error}</Text>

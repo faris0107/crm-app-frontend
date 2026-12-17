@@ -4,6 +4,7 @@ import MIcon from 'react-native-vector-icons/MaterialCommunityIcons';
 import Icon from 'react-native-vector-icons/Feather';
 import DocumentPicker from 'react-native-document-picker';
 import apiClient from '../api/client';
+import { SkeletonList } from '../components/Skeleton';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Colors } from '../theme/Colors';
 import { normalize } from '../theme/Scaling';
@@ -821,7 +822,7 @@ const PeopleListScreen = ({ route, navigation }) => {
             )}
 
             {loading && page === 1 ? (
-                <ActivityIndicator style={styles.loader} color={Colors.primary} />
+                <SkeletonList variant="contact" count={6} />
             ) : (
                 <FlatList
                     data={people}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
+import { SkeletonDetail } from '../components/Skeleton';
 import AppConfirmModal from '../components/AppConfirmModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
@@ -206,7 +207,13 @@ const PersonDetailScreen = ({ route, navigation }) => {
         return isNaN(d.getTime()) ? 'N/A' : d.toLocaleString();
     };
 
-    if (loading) return <ActivityIndicator style={styles.loader} color={Colors.primary} />;
+    if (loading) {
+        return (
+            <View style={{ flex: 1, backgroundColor: Colors.background }}>
+                <SkeletonDetail actions sections={4} />
+            </View>
+        );
+    }
 
     const isSuperAdmin = !currentUser?.entity_id;
     const isAdmin = currentUser?.role === 'ADMIN';

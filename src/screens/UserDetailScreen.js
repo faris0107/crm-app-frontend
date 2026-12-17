@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
+import { SkeletonDetail } from '../components/Skeleton';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
@@ -45,7 +46,13 @@ const UserDetailScreen = ({ route, navigation }) => {
         return isNaN(d.getTime()) ? 'N/A' : d.toLocaleString();
     };
 
-    if (loading) return <ActivityIndicator style={styles.loader} color={Colors.primary} />;
+    if (loading) {
+        return (
+            <View style={{ flex: 1, backgroundColor: Colors.background }}>
+                <SkeletonDetail actions={false} sections={2} />
+            </View>
+        );
+    }
 
     return (
         <View style={styles.container}>

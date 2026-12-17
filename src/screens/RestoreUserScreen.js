@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator
 import { Colors } from '../theme/Colors';
 import AppButton from '../components/AppButton';
 import apiClient from '../api/client';
+import { SkeletonForm } from '../components/Skeleton';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
@@ -125,8 +126,8 @@ const RestoreUserScreen = ({ navigation, route }) => {
 
     if (initialLoading) {
         return (
-            <View style={styles.centerLoader}>
-                <ActivityIndicator size="large" color={Colors.primary} />
+            <View style={{ flex: 1, backgroundColor: Colors.background }}>
+                <SkeletonForm fields={5} />
             </View>
         );
     }

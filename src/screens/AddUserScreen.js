@@ -9,6 +9,7 @@ import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FieldLabel, FieldError, RequiredNote, FormErrorBanner } from '../components/FormField';
+import { Bone } from '../components/Skeleton';
 import { rules, validate, hasErrors, serverFieldError } from '../utils/validation';
 
 const AddUserScreen = ({ navigation, route }) => {
@@ -355,6 +356,7 @@ const AddUserScreen = ({ navigation, route }) => {
 
                 <FieldLabel required style={styles.label}>Select Role</FieldLabel>
                 <View style={styles.roleGrid}>
+                    {availableRoles.length === 0 && [0, 1, 2].map(i => <Bone key={i} width={70} height={34} radius={20} />)}
                     {availableRoles.map((r) => (
                         <TouchableOpacity
                             key={r.id}

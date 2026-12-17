@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, Alert, Switch, ScrollView, ActivityIndicator } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
+import { SkeletonList } from '../components/Skeleton';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
@@ -193,9 +194,7 @@ const ManageStatusScreen = ({ navigation }) => {
             )}
 
             {loading && !refreshing ? (
-                <View style={styles.loader}>
-                    <ActivityIndicator size="large" color={Colors.primary} />
-                </View>
+                <SkeletonList variant="status" count={6} />
             ) : (
                 <FlatList
                     data={statuses}

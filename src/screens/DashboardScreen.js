@@ -7,6 +7,7 @@ import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
 import CompanyPickerModal from '../components/CompanyPickerModal';
+import { SkeletonDashboard } from '../components/Skeleton';
 import { fetchMyCompanies, switchCompany } from '../api/session';
 import { todayLocal } from '../utils/dates';
 import { saveOffline, loadOffline, isOfflineError } from '../utils/offlineCache';
@@ -21,6 +22,8 @@ const DashboardScreen = ({ navigation }) => {
     const [companies, setCompanies] = useState([]);
     const [showCompanyPicker, setShowCompanyPicker] = useState(false);
     const [switchingEntityId, setSwitchingEntityId] = useState(undefined);
+    // Skeleton until the first load finishes; later refreshes keep the numbers on screen
+    const [firstLoad, setFirstLoad] = useState(true);
 
     const handleSwitchCompany = async (company) => {
         setSwitchingEntityId(company.entity_id);
@@ -120,6 +123,8 @@ const DashboardScreen = ({ navigation }) => {
                 return;
             }
             console.error('Fetch error:', error);
+        } finally {
+            setFirstLoad(false);
         }
     };
 
@@ -196,6 +201,7 @@ const DashboardScreen = ({ navigation }) => {
                 contentContainerStyle={styles.content}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
             >
+                {firstLoad ? <SkeletonDashboard /> : <>
                 <View style={styles.statsRow}>
                     {!isCompanyView ? (
                         <>
@@ -430,6 +436,7 @@ const DashboardScreen = ({ navigation }) => {
                         <Text style={styles.emptyText}>Pull to refresh latest updates</Text>
                     )}
                 </View>
+                </>}
             </ScrollView>
 
             <CompanyPickerModal

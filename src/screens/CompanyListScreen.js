@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, ActivityIndicator, Alert } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
+import { SkeletonList } from '../components/Skeleton';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
@@ -219,9 +220,7 @@ const CompanyListScreen = ({ navigation }) => {
             </View>
 
             {loading ? (
-                <View style={styles.loader}>
-                    <ActivityIndicator size="large" color={Colors.primary} />
-                </View>
+                <SkeletonList variant="person" count={6} />
             ) : (
                 <FlatList
                     data={companies}
