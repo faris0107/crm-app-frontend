@@ -1,16 +1,15 @@
 <resources>
-    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+    <!-- Light theme: the app's screens are white, so a dark-mode window would flash grey -->
+    <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <item name="android:windowBackground">@color/bootsplash_background</item>
     </style>
 
+    <!-- react-native-bootsplash: bootSplashBackground must be a colour (a drawable leaves the
+         splash blank). The library maps these to the Android 12+ splash attributes itself. -->
     <style name="BootTheme" parent="Theme.BootSplash">
-        <item name="bootSplashBackground">@drawable/bootsplash_background_full</item>
+        <item name="bootSplashBackground">@color/bootsplash_background</item>
         <item name="bootSplashLogo">@drawable/bootsplash_logo</item>
         <item name="postBootSplashTheme">@style/AppTheme</item>
-
-        <!-- Android 12+ support -->
-        <item name="android:windowSplashScreenBackground">@color/bootsplash_background</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/bootsplash_logo</item>
     </style>
 </resources>
