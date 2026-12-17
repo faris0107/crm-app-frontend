@@ -7,6 +7,8 @@ import apiClient from '../api/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import { RequiredNote } from '../components/FormField';
+import { rules, validate, hasErrors, clearError } from '../utils/validation';
 
 const ResetPasswordScreen = ({ route, navigation }) => {
     const { email } = route.params;
@@ -15,28 +17,17 @@ const ResetPasswordScreen = ({ route, navigation }) => {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
 
     const handleReset = async () => {
-        if (!otp || !newPassword || !confirmPassword) {
-            setModalConfig({
-                visible: true,
-                title: 'Error',
-                message: 'Please fill in all fields',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
-        if (newPassword !== confirmPassword) {
-            setModalConfig({
-                visible: true,
-                title: 'Error',
-                message: 'Passwords do not match',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
+        const errs = validate({
+            otp: [rules.required('Verification code'), rules.pattern(/^\d{6}$/, 'Enter the 6-digit code from the email')],
+            newPassword: [rules.required('New password'), rules.minLength('New password', 6)],
+            confirmPassword: [v => (v ? '' : 'Please re-enter the new password'),
+                rules.match(() => newPassword, 'Passwords do not match')],
+        }, { otp, newPassword, confirmPassword });
+        setErrors(errs);
+        if (hasErrors(errs)) return;
 
         setLoading(true);
         try {
@@ -80,33 +71,39 @@ const ResetPasswordScreen = ({ route, navigation }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                 <Text style={styles.instruction}>
                     We've sent a 6-digit code to {email}. Enter it below along with your new password.
                 </Text>
 
                 <AppInput
                     label="Verification Code"
+                    required
                     placeholder="Enter 6-digit code"
                     value={otp}
-                    onChangeText={setOtp}
+                    onChangeText={(v) => { setOtp(v.replace(/\D/g, '')); clearError(setErrors, 'otp'); }}
+                    error={errors.otp}
                     keyboardType="number-pad"
                     maxLength={6}
                 />
 
                 <AppInput
                     label="New Password"
-                    placeholder="Min 8 characters"
+                    required
+                    placeholder="At least 6 characters"
                     value={newPassword}
-                    onChangeText={setNewPassword}
+                    onChangeText={(v) => { setNewPassword(v); clearError(setErrors, 'newPassword'); }}
+                    error={errors.newPassword}
                     secureTextEntry
                 />
 
                 <AppInput
                     label="Confirm New Password"
+                    required
                     placeholder="Repeat new password"
                     value={confirmPassword}
-                    onChangeText={setConfirmPassword}
+                    onChangeText={(v) => { setConfirmPassword(v); clearError(setErrors, 'confirmPassword'); }}
+                    error={errors.confirmPassword}
                     secureTextEntry
                 />
 

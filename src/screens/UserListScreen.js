@@ -45,7 +45,7 @@ const UserListScreen = ({ navigation }) => {
             if (!showDeleted) {
                 if (parentTrace.length === 0) {
                     if (parsedUser.role === 'ADMIN') {
-                        url += `&parent_id=${parsedUser.id}&role=L1`;
+                        // Whole company list; narrowed below to fellow admins + my L1s
                     } else if (parsedUser.role === 'L1') {
                         url += `&parent_id=${parsedUser.id}&role=L2`;
                     } else {
@@ -136,7 +136,12 @@ const UserListScreen = ({ navigation }) => {
             if (parentTrace.length === 0 && !showDeleted) {
                 const userRole = parsedUser?.role?.toUpperCase();
                 if (userRole === 'ADMIN') {
-                    finalUsers = finalUsers.filter(u => u.Role?.name?.toUpperCase() === 'L1');
+                    const myId = String(parsedUser.id);
+                    finalUsers = finalUsers.filter(u => {
+                        const r = u.Role?.name?.toUpperCase();
+                        if (r === 'ADMIN') return String(u.id) !== myId; // other admins of this company
+                        return r === 'L1' && String(u.parent_id) === myId;
+                    });
                 } else if (userRole === 'L1') {
                     finalUsers = finalUsers.filter(u => u.Role?.name?.toUpperCase() === 'L2');
                 } else if (!parsedUser?.entity_id && !activeCompanyId) {
@@ -339,7 +344,7 @@ const UserListScreen = ({ navigation }) => {
         if (showDeleted) return 'Recycle Bin';
         const userRole = currentUser?.role?.toUpperCase();
         if (parentTrace.length === 0) {
-            if (userRole === 'ADMIN') return 'L1 Managers';
+            if (userRole === 'ADMIN') return 'Admins & L1 Managers';
             if (userRole === 'L1') return 'L2 Supervisors';
             return (currentUser?.entity_id || activeCompanyId) ? 'Admins' : 'Users';
         }

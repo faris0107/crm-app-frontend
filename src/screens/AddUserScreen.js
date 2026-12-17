@@ -8,6 +8,8 @@ import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { FieldLabel, FieldError, RequiredNote, FormErrorBanner } from '../components/FormField';
+import { rules, validate, hasErrors, serverFieldError } from '../utils/validation';
 
 const AddUserScreen = ({ navigation, route }) => {
     const editUser = route.params?.user;
@@ -29,6 +31,19 @@ const AddUserScreen = ({ navigation, route }) => {
         parent_id: editUser?.parent_id || ''
     });
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
+    const scrollRef = React.useRef(null);
+
+    // Updates a field and clears its error as soon as the user changes it
+    // alsoClear: other error keys that this change resolves (e.g. picking a role clears the parent errors)
+    const setField = (field, value, alsoClear = []) => {
+        setFormData(prev => ({ ...prev, [field]: value }));
+        setErrors(prev => {
+            const next = { ...prev };
+            [field, ...alsoClear].forEach(k => delete next[k]);
+            return next;
+        });
+    };
 
     useEffect(() => {
         const fetchContext = async () => {
@@ -174,27 +189,35 @@ const AddUserScreen = ({ navigation, route }) => {
         fetchParents();
     }, [formData.entity_id, formData.role_id, roles, currentUser]);
 
-    const handleSubmit = async () => {
-        if (!formData.name || !formData.email || (!editUser && !formData.password) || !formData.role_id) {
-            setModalConfig({
-                visible: true,
-                title: 'Missing Information',
-                message: 'Please fill in all required fields marked with *',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
+    const validateForm = () => {
+        const selectedRole = roles.find(r => r.id === formData.role_id)?.name;
+        const errs = validate({
+            name: [rules.required('Full name'), rules.minLength('Full name', 2), rules.maxLength('Full name', 100)],
+            email: [rules.required('Email address'), rules.email('Email address')],
+            password: editUser
+                ? [rules.minLength('Password', 6)]
+                : [rules.required('Temporary password'), rules.minLength('Password', 6)],
+            user_code: [rules.maxLength('User code', 20),
+                rules.pattern(/^[A-Z0-9_-]+$/, 'User code can contain only letters, numbers, - and _')],
+            role_id: [rules.selected('a role')],
+        }, formData);
 
-        const selectedRole = roles.find(r => r.id === formData.role_id);
-        if (['L1', 'L2'].includes(selectedRole?.name) && !formData.parent_id) {
-            setModalConfig({
-                visible: true,
-                title: 'Missing Assignment',
-                message: `Please select a ${selectedRole.name === 'L1' ? 'Parent Admin' : 'Reporting Manager (L1)'} for this account.`,
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
+        if (selectedRole === 'L1' && !formData.parent_id) errs.parent_id = 'Please select the reporting Admin';
+        if (selectedRole === 'L2') {
+            if (!selectedAdminId) errs.admin = 'Please select an Admin';
+            else if (!formData.parent_id) errs.parent_id = 'Please select the reporting L1 manager';
+        }
+        if (['L1', 'L2'].includes(selectedRole) && !formData.entity_id) {
+            errs.entity_id = 'Please select a company for this user';
+        }
+        return errs;
+    };
+
+    const handleSubmit = async () => {
+        const errs = validateForm();
+        setErrors(errs);
+        if (hasErrors(errs)) {
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
             return;
         }
 
@@ -230,10 +253,14 @@ const AddUserScreen = ({ navigation, route }) => {
                         }
                     });
                 } catch (error) {
+                    const message = error.response?.data?.message || `Failed to ${editUser ? 'update' : 'add'} user`;
+                    // "User with this email already exists…" → show it under the email field too
+                    const field = serverFieldError(message);
+                    if (field && ['name', 'email'].includes(field)) setErrors({ [field]: message });
                     setModalConfig({
                         visible: true,
-                        title: 'Error',
-                        message: error.response?.data?.message || `Failed to ${editUser ? 'update' : 'add'} user`,
+                        title: 'Could not save',
+                        message,
                         confirmText: 'OK',
                         type: 'danger',
                         onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
@@ -260,8 +287,8 @@ const AddUserScreen = ({ navigation, route }) => {
         }
 
         if (currentRole === 'ADMIN') {
-            // Admin can create L1 and L2
-            return r.name === 'L1' || r.name === 'L2';
+            // Admin can add a fellow Admin for the company, and L1 / L2 staff
+            return ['ADMIN', 'L1', 'L2'].includes(r.name);
         }
 
         if (currentRole === 'L1') {
@@ -285,36 +312,48 @@ const AddUserScreen = ({ navigation, route }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                <FormErrorBanner count={Object.keys(errors).length} />
+                <RequiredNote />
                 <AppInput
-                    label="Full Name *"
+                    label="Full Name"
+                    required
                     placeholder="Enter user's name"
                     value={formData.name}
-                    onChangeText={(v) => setFormData({ ...formData, name: v })}
+                    onChangeText={(v) => setField('name', v)}
+                    autoCapitalize="words"
+                    maxLength={100}
+                    error={errors.name}
                 />
                 <AppInput
-                    label="Email Address *"
+                    label="Email Address"
+                    required
                     placeholder="user@example.com"
                     value={formData.email}
-                    onChangeText={(v) => setFormData({ ...formData, email: v })}
+                    onChangeText={(v) => setField('email', v.trim())}
                     keyboardType="email-address"
                     autoCapitalize="none"
+                    error={errors.email}
                 />
                 <AppInput
-                    label={editUser ? "Reset Password (optional)" : "Temporary Password *"}
-                    placeholder="••••••••"
+                    label={editUser ? "Reset Password (optional)" : "Temporary Password"}
+                    required={!editUser}
+                    placeholder="At least 6 characters"
                     secureTextEntry
                     value={formData.password}
-                    onChangeText={(v) => setFormData({ ...formData, password: v })}
+                    onChangeText={(v) => setField('password', v)}
+                    error={errors.password}
                 />
                 <AppInput
                     label="User Code"
                     placeholder="e.g. ADM001"
                     value={formData.user_code}
-                    onChangeText={(v) => setFormData({ ...formData, user_code: v.toUpperCase() })}
+                    onChangeText={(v) => setField('user_code', v.toUpperCase())}
+                    maxLength={20}
+                    error={errors.user_code}
                 />
 
-                <Text style={styles.label}>Select Role *</Text>
+                <FieldLabel required style={styles.label}>Select Role</FieldLabel>
                 <View style={styles.roleGrid}>
                     {availableRoles.map((r) => (
                         <TouchableOpacity
@@ -323,7 +362,7 @@ const AddUserScreen = ({ navigation, route }) => {
                                 styles.roleOption,
                                 formData.role_id === r.id && styles.roleOptionSelected
                             ]}
-                            onPress={() => setFormData({ ...formData, role_id: r.id })}
+                            onPress={() => setField('role_id', r.id, ['parent_id', 'admin', 'entity_id'])}
                         >
                             <Text style={[
                                 styles.roleOptionText,
@@ -332,12 +371,13 @@ const AddUserScreen = ({ navigation, route }) => {
                         </TouchableOpacity>
                     ))}
                 </View>
+                <FieldError message={errors.role_id} />
 
                 {roles.find(r => r.id === formData.role_id)?.name === 'L1' && (
                     <>
-                        <Text style={styles.label}>Reporting Admin *</Text>
+                        <FieldLabel required style={styles.label}>Reporting Admin</FieldLabel>
                         <TouchableOpacity
-                            style={styles.dropdownHeader}
+                            style={[styles.dropdownHeader, errors.parent_id && styles.errorBorder]}
                             onPress={() => setShowAdminDropdown(!showAdminDropdown)}
                         >
                             <Text style={styles.selectedAdminText}>
@@ -358,7 +398,7 @@ const AddUserScreen = ({ navigation, route }) => {
                                             formData.parent_id === a.id && styles.adminItemSelected
                                         ]}
                                         onPress={() => {
-                                            setFormData({ ...formData, parent_id: a.id });
+                                            setField('parent_id', a.id);
                                             setShowAdminDropdown(false);
                                         }}
                                     >
@@ -380,15 +420,16 @@ const AddUserScreen = ({ navigation, route }) => {
                                 )}
                             </View>
                         )}
+                        <FieldError message={errors.parent_id} style={styles.fieldErrorGap} />
                     </>
                 )}
 
                 {roles.find(r => r.id === formData.role_id)?.name === 'L2' && (
                     <>
                         {/* Step 1: Select Admin */}
-                        <Text style={styles.label}>Choose Admin *</Text>
+                        <FieldLabel required style={styles.label}>Choose Admin</FieldLabel>
                         <TouchableOpacity
-                            style={styles.dropdownHeader}
+                            style={[styles.dropdownHeader, errors.admin && styles.errorBorder]}
                             onPress={() => setShowAdminDropdown(!showAdminDropdown)}
                         >
                             <Text style={styles.selectedAdminText}>
@@ -410,7 +451,7 @@ const AddUserScreen = ({ navigation, route }) => {
                                         ]}
                                         onPress={() => {
                                             setSelectedAdminId(a.id);
-                                            setFormData({ ...formData, parent_id: '' });
+                                            setField('parent_id', '', ['admin']);
                                             setShowAdminDropdown(false);
                                         }}
                                     >
@@ -425,11 +466,12 @@ const AddUserScreen = ({ navigation, route }) => {
                                 )}
                             </View>
                         )}
+                        <FieldError message={errors.admin} style={styles.fieldErrorGap} />
 
                         {/* Step 2: Select L1 */}
-                        <Text style={styles.label}>Reporting L1 Manager *</Text>
+                        <FieldLabel required style={styles.label}>Reporting L1 Manager</FieldLabel>
                         <TouchableOpacity
-                            style={[styles.dropdownHeader, !selectedAdminId && { opacity: 0.5 }]}
+                            style={[styles.dropdownHeader, !selectedAdminId && { opacity: 0.5 }, errors.parent_id && styles.errorBorder]}
                             onPress={() => selectedAdminId && setShowL1Dropdown(!showL1Dropdown)}
                             disabled={!selectedAdminId}
                         >
@@ -452,7 +494,7 @@ const AddUserScreen = ({ navigation, route }) => {
                                                 formData.parent_id === l.id && styles.adminItemSelected
                                             ]}
                                             onPress={() => {
-                                                setFormData({ ...formData, parent_id: l.id });
+                                                setField('parent_id', l.id);
                                                 setShowL1Dropdown(false);
                                             }}
                                         >
@@ -469,19 +511,20 @@ const AddUserScreen = ({ navigation, route }) => {
                                     )}
                             </View>
                         )}
+                        <FieldError message={errors.parent_id} style={styles.fieldErrorGap} />
                     </>
                 )}
 
                 {!currentUser?.entity_id && !activeCompanyId && (
                     <>
-                        <Text style={styles.label}>Select Company *</Text>
+                        <FieldLabel required style={styles.label}>Select Company</FieldLabel>
                         <View style={styles.companyGrid}>
                             <TouchableOpacity
                                 style={[
                                     styles.companyOption,
                                     (formData.entity_id === null || formData.entity_id === '') && styles.companyOptionSelected
                                 ]}
-                                onPress={() => setFormData({ ...formData, entity_id: null })}
+                                onPress={() => setField('entity_id', null)}
                             >
                                 <Text style={[
                                     styles.companyText,
@@ -495,7 +538,7 @@ const AddUserScreen = ({ navigation, route }) => {
                                         styles.companyOption,
                                         formData.entity_id === c.id && styles.companyOptionSelected
                                     ]}
-                                    onPress={() => setFormData({ ...formData, entity_id: c.id })}
+                                    onPress={() => setField('entity_id', c.id)}
                                 >
                                     <Text style={[
                                         styles.companyText,
@@ -505,6 +548,7 @@ const AddUserScreen = ({ navigation, route }) => {
                                 </TouchableOpacity>
                             ))}
                         </View>
+                        <FieldError message={errors.entity_id} style={styles.fieldErrorGap} />
                     </>
                 )}
 
@@ -672,6 +716,8 @@ const styles = StyleSheet.create({
         color: Colors.textLight,
     },
     submitBtn: { marginTop: 32, marginBottom: 20 },
+    errorBorder: { borderColor: Colors.danger, borderWidth: 1.5 },
+    fieldErrorGap: { marginTop: -4, marginBottom: 8 },
     auditContainer: {
         marginTop: 10,
         padding: 15,

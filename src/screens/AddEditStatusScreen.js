@@ -7,6 +7,8 @@ import apiClient from '../api/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import { RequiredNote } from '../components/FormField';
+import { rules, validate, hasErrors } from '../utils/validation';
 
 const PRESET_COLORS = [
     '#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6',
@@ -24,18 +26,14 @@ const AddEditStatusScreen = ({ route, navigation }) => {
     });
     const [loading, setLoading] = useState(false);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
 
     const handleSave = async () => {
-        if (!form.name) {
-            setModalConfig({
-                visible: true,
-                title: 'Required',
-                message: 'Please enter a status name',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
+        const errs = validate({
+            name: [rules.required('Status name'), rules.maxLength('Status name', 40)],
+        }, form);
+        setErrors(errs);
+        if (hasErrors(errs)) return;
 
         setModalConfig({
             visible: true,
@@ -89,12 +87,17 @@ const AddEditStatusScreen = ({ route, navigation }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                <RequiredNote />
                 <AppInput
                     label="Status Name"
+                    required
                     placeholder="e.g. In Progress"
                     value={form.name}
-                    onChangeText={(v) => setForm({ ...form, name: v })}
+                    onChangeText={(v) => { setForm({ ...form, name: v }); setErrors({}); }}
+                    autoCapitalize="words"
+                    maxLength={40}
+                    error={errors.name}
                 />
 
                 <Text style={styles.label}>Select Color</Text>

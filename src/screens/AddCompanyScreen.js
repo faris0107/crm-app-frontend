@@ -7,6 +7,8 @@ import apiClient from '../api/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { moderateScale, normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import { RequiredNote, FormErrorBanner } from '../components/FormField';
+import { rules, validate, hasErrors, clearError, serverFieldError } from '../utils/validation';
 
 const AddCompanyScreen = ({ navigation }) => {
     const [loading, setLoading] = useState(false);
@@ -20,21 +22,29 @@ const AddCompanyScreen = ({ navigation }) => {
         admin_password: '',
     });
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
+    const scrollRef = React.useRef(null);
+    const setField = (field, value) => {
+        setFormData(prev => ({ ...prev, [field]: value }));
+        clearError(setErrors, field);
+    };
 
     const handleCreate = async () => {
-        // Simple validation
-        const required = ['name', 'code', 'admin_name', 'admin_email', 'admin_password'];
-        for (const field of required) {
-            if (!formData[field]) {
-                setModalConfig({
-                    visible: true,
-                    title: 'Incomplete Form',
-                    message: `Please fill in all required fields marked with *.`,
-                    confirmText: 'OK',
-                    onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-                });
-                return;
-            }
+        const errs = validate({
+            name: [rules.required('Company name'), rules.minLength('Company name', 2), rules.maxLength('Company name', 100)],
+            code: [rules.required('Company code'), rules.maxLength('Company code', 20),
+                rules.pattern(/^[A-Z0-9_-]+$/, 'Company code can contain only letters, numbers, - and _ (no spaces)')],
+            primary_email: [rules.email('Business email')],
+            primary_mobile: [rules.mobile('Business mobile')],
+            admin_name: [rules.required('Admin full name'), rules.minLength('Admin full name', 2)],
+            admin_email: [rules.required('Admin email'), rules.email('Admin email')],
+            // Optional: an admin who already has an account (in another company) keeps their password
+            admin_password: [rules.minLength('Admin password', 6)],
+        }, formData);
+        setErrors(errs);
+        if (hasErrors(errs)) {
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
+            return;
         }
 
         setModalConfig({
@@ -63,10 +73,16 @@ const AddCompanyScreen = ({ navigation }) => {
                         }
                     });
                 } catch (error) {
+                    const m = error.response?.data?.message || '';
+                    const f = serverFieldError(m);
+                    const map = { email: 'primary_email', mobile: 'primary_mobile', code: 'code', name: 'name' };
+                    if (/admin password/i.test(m)) {
+                        setErrors({ admin_password: 'This admin is new, so please set a password (at least 6 characters)' });
+                    } else if (f && map[f]) setErrors({ [map[f]]: m });
                     setModalConfig({
                         visible: true,
-                        title: 'Error',
-                        message: error.response?.data?.message || 'Failed to create company',
+                        title: 'Could not create company',
+                        message: m || 'Failed to create company',
                         confirmText: 'OK',
                         type: 'danger',
                         onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
@@ -88,53 +104,76 @@ const AddCompanyScreen = ({ navigation }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                <FormErrorBanner count={Object.keys(errors).length} />
+                <RequiredNote />
                 <Text style={styles.sectionTitle}>Company Details</Text>
                 <AppInput
-                    label="Company Name *"
+                    label="Company Name"
+                    required
+                    error={errors.name}
                     placeholder="e.g. Acme Corp"
                     value={formData.name}
-                    onChangeText={(v) => setFormData({ ...formData, name: v })}
+                    onChangeText={(v) => setField('name', v)}
+                    autoCapitalize="words"
                 />
                 <AppInput
-                    label="Company Code *"
+                    label="Company Code"
+                    required
+                    error={errors.code}
                     placeholder="e.g. ACME"
                     value={formData.code}
-                    onChangeText={(v) => setFormData({ ...formData, code: v.toUpperCase() })}
+                    onChangeText={(v) => setField('code', v.toUpperCase().replace(/\s/g, ''))}
+                    maxLength={20}
                 />
                 <AppInput
                     label="Business Email"
+                    error={errors.primary_email}
                     placeholder="contact@company.com"
                     value={formData.primary_email}
-                    onChangeText={(v) => setFormData({ ...formData, primary_email: v })}
+                    onChangeText={(v) => setField('primary_email', v.trim())}
+                    keyboardType="email-address"
                 />
                 <AppInput
                     label="Business Mobile"
+                    error={errors.primary_mobile}
                     placeholder="+91 9876543210"
                     value={formData.primary_mobile}
-                    onChangeText={(v) => setFormData({ ...formData, primary_mobile: v })}
+                    onChangeText={(v) => setField('primary_mobile', v)}
+                    keyboardType="phone-pad"
                 />
 
                 <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Primary Admin User</Text>
                 <AppInput
-                    label="Admin Full Name *"
+                    label="Admin Full Name"
+                    required
+                    error={errors.admin_name}
                     placeholder="John Doe"
                     value={formData.admin_name}
-                    onChangeText={(v) => setFormData({ ...formData, admin_name: v })}
+                    onChangeText={(v) => setField('admin_name', v)}
+                    autoCapitalize="words"
                 />
                 <AppInput
-                    label="Admin Email *"
+                    label="Admin Email"
+                    required
+                    error={errors.admin_email}
                     placeholder="admin@company.com"
                     value={formData.admin_email}
-                    onChangeText={(v) => setFormData({ ...formData, admin_email: v })}
+                    onChangeText={(v) => setField('admin_email', v.trim())}
+                    keyboardType="email-address"
                 />
                 <AppInput
-                    label="Admin Password *"
-                    placeholder="••••••••"
+                    label="Admin Password"
+                    error={errors.admin_password}
+                    placeholder="At least 6 characters"
                     secureTextEntry
                     value={formData.admin_password}
-                    onChangeText={(v) => setFormData({ ...formData, admin_password: v })}
+                    onChangeText={(v) => setField('admin_password', v)}
                 />
+                <Text style={styles.hint}>
+                    Needed only for a new admin. If this email already has an account in another company,
+                    leave it empty: the same person is added as admin and keeps their current password.
+                </Text>
 
                 <AppButton
                     title="Create Company"
@@ -182,6 +221,7 @@ const styles = StyleSheet.create({
     content: {
         padding: 20,
     },
+    hint: { fontSize: normalize(12), color: Colors.textLight, marginLeft: 4, marginTop: -2, lineHeight: 17 },
     sectionTitle: {
         fontSize: normalize(14),
         fontWeight: '700',

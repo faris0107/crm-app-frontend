@@ -7,6 +7,8 @@ import apiClient from '../api/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import { RequiredNote } from '../components/FormField';
+import { rules, validate, hasErrors, clearError } from '../utils/validation';
 
 const ChangePasswordScreen = ({ navigation }) => {
     const [oldPassword, setOldPassword] = useState('');
@@ -14,38 +16,18 @@ const ChangePasswordScreen = ({ navigation }) => {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
 
     const handleChange = async () => {
-        if (!oldPassword || !newPassword || !confirmPassword) {
-            setModalConfig({
-                visible: true,
-                title: 'Error',
-                message: 'Please fill in all fields',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
-        if (newPassword !== confirmPassword) {
-            setModalConfig({
-                visible: true,
-                title: 'Error',
-                message: 'New passwords do not match',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
-        if (oldPassword === newPassword) {
-            setModalConfig({
-                visible: true,
-                title: 'Error',
-                message: 'New password cannot be the same as the current password',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
+        const errs = validate({
+            oldPassword: [rules.required('Current password')],
+            newPassword: [rules.required('New password'), rules.minLength('New password', 6),
+                v => (v && v === oldPassword ? 'New password must be different from the current password' : '')],
+            confirmPassword: [v => (v ? '' : 'Please re-enter the new password'),
+                rules.match(() => newPassword, 'Passwords do not match')],
+        }, { oldPassword, newPassword, confirmPassword });
+        setErrors(errs);
+        if (hasErrors(errs)) return;
 
         setLoading(true);
         try {
@@ -88,16 +70,18 @@ const ChangePasswordScreen = ({ navigation }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                 <View style={styles.iconContainer}>
                     <Icon name="lock" size={40} color={Colors.primary} />
                 </View>
 
                 <AppInput
                     label="Current Password"
+                    required
                     placeholder="Enter current password"
                     value={oldPassword}
-                    onChangeText={setOldPassword}
+                    onChangeText={(v) => { setOldPassword(v); clearError(setErrors, 'oldPassword'); }}
+                    error={errors.oldPassword}
                     secureTextEntry
                 />
 
@@ -105,17 +89,21 @@ const ChangePasswordScreen = ({ navigation }) => {
 
                 <AppInput
                     label="New Password"
-                    placeholder="Min 8 characters"
+                    required
+                    placeholder="At least 6 characters"
                     value={newPassword}
-                    onChangeText={setNewPassword}
+                    onChangeText={(v) => { setNewPassword(v); clearError(setErrors, 'newPassword'); }}
+                    error={errors.newPassword}
                     secureTextEntry
                 />
 
                 <AppInput
                     label="Confirm New Password"
+                    required
                     placeholder="Repeat new password"
                     value={confirmPassword}
-                    onChangeText={setConfirmPassword}
+                    onChangeText={(v) => { setConfirmPassword(v); clearError(setErrors, 'confirmPassword'); }}
+                    error={errors.confirmPassword}
                     secureTextEntry
                 />
 

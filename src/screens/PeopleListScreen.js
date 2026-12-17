@@ -12,6 +12,8 @@ import { callContact } from '../utils/contactActions';
 import { todayLocal, followUpInfo, FOLLOW_UP_COLORS } from '../utils/dates';
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
 import { appAlert } from '../components/AppAlert';
+import OutcomePicker from '../components/OutcomePicker';
+import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactStatus';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
 const PAGE_SIZE = 48;
@@ -89,6 +91,38 @@ const PeopleListScreen = ({ route, navigation }) => {
     const canManage = !!actionCompanyId && (role === 'ADMIN' || role === 'L1' || !currentUser?.entity_id);
     const canExport = !!currentUser && (role === 'ADMIN' || !currentUser.entity_id);
     const canBulkAssign = canManage && !selectedFilters.showDeleted;
+
+    // --- Quick update (status / call status / message status) from the list ---
+    const [quickEdit, setQuickEdit] = useState(null);   // the contact being updated
+    const [quickSaving, setQuickSaving] = useState(null); // field being saved
+    // L2 may only change contacts assigned to them (the server checks this too)
+    const canQuickEdit = (item) => !selectedFilters.showDeleted && !offlineSavedAt &&
+        (currentUser?.role !== 'L2' || String(item.assigned_to) === String(currentUser?.id));
+
+    const saveQuick = async (field, value) => {
+        const item = quickEdit;
+        if (!item) return;
+        setQuickSaving(field);
+        try {
+            await apiClient.put(`/people/${item.id}`, { [field]: value || null }, {
+                headers: item.entity_id ? { 'X-Company-Context': item.entity_id } : {}
+            });
+            const patch = { [field]: value || null };
+            if (field === 'status_id') {
+                const s = statuses.find(st => st.id === value);
+                patch.Status = s ? { name: s.name, color: s.color } : null;
+            }
+            const updated = { ...item, ...patch };
+            setQuickEdit(updated);
+            setPeople(prev => prev.map(p => (p.id === item.id ? { ...p, ...patch } : p)));
+        } catch (error) {
+            appAlert('Could not update', isOfflineError(error)
+                ? 'You are offline. Connect to the internet and try again.'
+                : (error.response?.data?.message || 'Please try again.'));
+        } finally {
+            setQuickSaving(null);
+        }
+    };
 
     useEffect(() => {
         const timer = setTimeout(() => setDebouncedSearch(search), 500);
@@ -464,6 +498,22 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 <Text style={[styles.followUpText, { color: FOLLOW_UP_COLORS[followUp.tone] }]}>{followUp.label}</Text>
                             </View>
                         )}
+                        {(!!item.call_status || !!item.message_status) && (
+                            <View style={styles.outcomeRow}>
+                                {!!item.call_status && (
+                                    <View style={[styles.outcomeChip, { backgroundColor: outcomeColor(item.call_status) + '18' }]}>
+                                        <Icon name="phone" size={10} color={outcomeColor(item.call_status)} />
+                                        <Text style={[styles.outcomeChipText, { color: outcomeColor(item.call_status) }]} numberOfLines={1}>{item.call_status}</Text>
+                                    </View>
+                                )}
+                                {!!item.message_status && (
+                                    <View style={[styles.outcomeChip, { backgroundColor: outcomeColor(item.message_status) + '18' }]}>
+                                        <Icon name="message-circle" size={10} color={outcomeColor(item.message_status)} />
+                                        <Text style={[styles.outcomeChipText, { color: outcomeColor(item.message_status) }]} numberOfLines={1}>{item.message_status}</Text>
+                                    </View>
+                                )}
+                            </View>
+                        )}
                         {Array.isArray(item.tags) && item.tags.length > 0 && (
                             <View style={styles.tagsRow}>
                                 {item.tags.map((tag, idx) => (
@@ -475,25 +525,47 @@ const PeopleListScreen = ({ route, navigation }) => {
                         )}
                     </View>
                     <View style={styles.badgeContainer}>
-                        <View style={[styles.statusBadge, { backgroundColor: (item.Status?.color || Colors.border) + '20' }]}>
+                        <TouchableOpacity
+                            style={[styles.statusBadge, { backgroundColor: (item.Status?.color || Colors.border) + '20' }]}
+                            onPress={() => (selectionMode ? toggleSelected(item.id) : canQuickEdit(item) && setQuickEdit(item))}
+                            disabled={!selectionMode && !canQuickEdit(item)}
+                            hitSlop={HIT_SLOP}
+                        >
                             <Text style={[styles.statusText, { color: item.Status?.color || Colors.textLight }]}>
                                 {item.Status?.name || 'No Status'}
                             </Text>
-                        </View>
+                            {!selectionMode && canQuickEdit(item) && (
+                                <Icon name="chevron-down" size={12} color={item.Status?.color || Colors.textLight} style={{ marginLeft: 2 }} />
+                            )}
+                        </TouchableOpacity>
                         {!isAssigned && (
                             <View style={[styles.unassignedBadge]}>
                                 <Text style={styles.unassignedText}>OPEN</Text>
                             </View>
                         )}
-                        {!!item.mobile && !selectionMode && (
-                            <TouchableOpacity
-                                style={styles.callBtn}
-                                onPress={() => callContact(item)}
-                                hitSlop={HIT_SLOP}
-                                accessibilityLabel={`Call ${item.name}`}
-                            >
-                                <Icon name="phone" size={16} color={Colors.success} />
-                            </TouchableOpacity>
+                        {!selectionMode && (
+                            <View style={styles.cardActions}>
+                                {canQuickEdit(item) && (
+                                    <TouchableOpacity
+                                        style={styles.quickBtn}
+                                        onPress={() => setQuickEdit(item)}
+                                        hitSlop={HIT_SLOP}
+                                        accessibilityLabel={`Update status of ${item.name}`}
+                                    >
+                                        <Icon name="edit-3" size={15} color={Colors.primary} />
+                                    </TouchableOpacity>
+                                )}
+                                {!!item.mobile && (
+                                    <TouchableOpacity
+                                        style={styles.callBtn}
+                                        onPress={() => callContact(item)}
+                                        hitSlop={HIT_SLOP}
+                                        accessibilityLabel={`Call ${item.name}`}
+                                    >
+                                        <Icon name="phone" size={16} color={Colors.success} />
+                                    </TouchableOpacity>
+                                )}
+                            </View>
                         )}
                     </View>
                 </View>
@@ -773,6 +845,78 @@ const PeopleListScreen = ({ route, navigation }) => {
                     }
                 />
             )}
+
+            {/* Quick update: status, call status, message status */}
+            <Modal visible={!!quickEdit} transparent animationType="slide" onRequestClose={() => setQuickEdit(null)}>
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.excelModalContent, { maxHeight: '85%' }]}>
+                        <View style={styles.modalHeader}>
+                            <View style={{ flex: 1, marginRight: 12 }}>
+                                <Text style={styles.modalTitle} numberOfLines={1}>{quickEdit?.name}</Text>
+                                <Text style={styles.quickSub}>Changes save as soon as you tap</Text>
+                            </View>
+                            <TouchableOpacity onPress={() => setQuickEdit(null)}>
+                                <Icon name="x" size={24} color={Colors.text} />
+                            </TouchableOpacity>
+                        </View>
+                        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                            <View style={styles.quickHeadRow}>
+                                <Icon name="flag" size={15} color={Colors.textLight} />
+                                <Text style={styles.quickHead}>Status</Text>
+                                {quickSaving === 'status_id' && <ActivityIndicator size="small" color={Colors.primary} />}
+                            </View>
+                            <View style={styles.quickChips}>
+                                {statuses.map(s => {
+                                    const active = quickEdit?.status_id === s.id;
+                                    return (
+                                        <TouchableOpacity
+                                            key={s.id}
+                                            style={[styles.quickStatusChip, { borderColor: s.color }, active && { backgroundColor: s.color }]}
+                                            onPress={() => !active && saveQuick('status_id', s.id)}
+                                            disabled={!!quickSaving}
+                                        >
+                                            {active && <Icon name="check" size={12} color={Colors.white} style={{ marginRight: 4 }} />}
+                                            <Text style={[styles.quickStatusText, { color: active ? Colors.white : s.color }]}>{s.name}</Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </View>
+
+                            <View style={styles.quickHeadRow}>
+                                <Icon name="phone" size={15} color={Colors.textLight} />
+                                <Text style={styles.quickHead}>Call Status</Text>
+                            </View>
+                            <OutcomePicker
+                                options={CALL_STATUSES}
+                                value={quickEdit?.call_status || ''}
+                                onChange={(v) => saveQuick('call_status', v)}
+                                instant
+                                saving={quickSaving === 'call_status'}
+                                disabled={!!quickSaving && quickSaving !== 'call_status'}
+                                placeholder="Type the call status"
+                            />
+
+                            <View style={styles.quickHeadRow}>
+                                <Icon name="message-circle" size={15} color={Colors.textLight} />
+                                <Text style={styles.quickHead}>Message Status</Text>
+                            </View>
+                            <OutcomePicker
+                                options={MESSAGE_STATUSES}
+                                value={quickEdit?.message_status || ''}
+                                onChange={(v) => saveQuick('message_status', v)}
+                                instant
+                                saving={quickSaving === 'message_status'}
+                                disabled={!!quickSaving && quickSaving !== 'message_status'}
+                                placeholder="Type the message status"
+                            />
+
+                            <TouchableOpacity style={styles.quickDone} onPress={() => setQuickEdit(null)}>
+                                <Text style={styles.quickDoneText}>Done</Text>
+                            </TouchableOpacity>
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
 
             {/* City / Area / Tag picker */}
             <Modal visible={!!optionPicker} transparent animationType="slide" onRequestClose={() => setOptionPicker(null)}>
@@ -1127,10 +1271,54 @@ const styles = StyleSheet.create({
         marginBottom: 2,
     },
     statusBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
         paddingHorizontal: 12,
         paddingVertical: 6,
         borderRadius: 8,
     },
+    outcomeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+    outcomeChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 7,
+        paddingVertical: 3,
+        borderRadius: 6,
+        maxWidth: 150,
+    },
+    outcomeChipText: { fontSize: 11, fontWeight: '700', marginLeft: 4 },
+    cardActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    quickBtn: {
+        marginTop: 10,
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: Colors.primary + '15',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    quickSub: { fontSize: 12, color: Colors.textLight, marginTop: 2 },
+    quickHeadRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 18, marginBottom: 10 },
+    quickHead: { fontSize: 15, fontWeight: '700', color: Colors.text, flex: 1 },
+    quickChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    quickStatusChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 16,
+        borderWidth: 1.5,
+        backgroundColor: Colors.white,
+    },
+    quickStatusText: { fontSize: 12, fontWeight: '700' },
+    quickDone: {
+        marginTop: 24,
+        backgroundColor: Colors.primary,
+        borderRadius: 14,
+        paddingVertical: 14,
+        alignItems: 'center',
+    },
+    quickDoneText: { color: Colors.white, fontWeight: '700', fontSize: 15 },
     statusText: {
         fontSize: 12,
         fontWeight: '700',

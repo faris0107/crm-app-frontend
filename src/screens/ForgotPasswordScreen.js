@@ -7,23 +7,19 @@ import apiClient from '../api/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import { RequiredNote } from '../components/FormField';
+import { rules, validate, hasErrors, clearError } from '../utils/validation';
 
 const ForgotPasswordScreen = ({ navigation }) => {
     const [email, setEmail] = useState('');
     const [loading, setLoading] = useState(false);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
 
     const handleSendOTP = async () => {
-        if (!email) {
-            setModalConfig({
-                visible: true,
-                title: 'Error',
-                message: 'Please enter your email address',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
+        const errs = validate({ email: [rules.required('Email address'), rules.email('Email address')] }, { email });
+        setErrors(errs);
+        if (hasErrors(errs)) return;
 
         setLoading(true);
         try {
@@ -74,9 +70,11 @@ const ForgotPasswordScreen = ({ navigation }) => {
 
                 <AppInput
                     label="Email Address"
+                    required
                     placeholder="name@example.com"
                     value={email}
-                    onChangeText={setEmail}
+                    onChangeText={(v) => { setEmail(v.trim()); clearError(setErrors, 'email'); }}
+                    error={errors.email}
                     keyboardType="email-address"
                     autoCapitalize="none"
                 />

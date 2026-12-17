@@ -7,6 +7,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
 import { callContact, smsContact, whatsappContact } from '../utils/contactActions';
 import { followUpInfo, formatDateOnly, addDaysLocal, FOLLOW_UP_COLORS, FOLLOW_UP_PRESETS } from '../utils/dates';
+import OutcomePicker from '../components/OutcomePicker';
+import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactStatus';
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
 import { appAlert } from '../components/AppAlert';
 
@@ -18,6 +20,7 @@ const PersonDetailScreen = ({ route, navigation }) => {
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
     const [offlineSavedAt, setOfflineSavedAt] = useState(null);
     const [savingFollowUp, setSavingFollowUp] = useState(false);
+    const [savingOutcome, setSavingOutcome] = useState(null); // 'call_status' | 'message_status'
 
     const fetchDetail = async () => {
         try {
@@ -83,6 +86,51 @@ const PersonDetailScreen = ({ route, navigation }) => {
         } finally {
             setSavingFollowUp(false);
         }
+    };
+
+    // Saves the call or message status straight away (also logged in the timeline by the server)
+    const setOutcome = async (field, value) => {
+        setSavingOutcome(field);
+        try {
+            await apiClient.put(`/people/${personId}`, { [field]: value || null }, {
+                headers: entityId ? { 'X-Company-Context': entityId } : {}
+            });
+            await fetchDetail();
+        } catch (error) {
+            appAlert('Error', isOfflineError(error)
+                ? 'You are offline. Connect to the internet to update the status.'
+                : (error.response?.data?.message || 'Could not update the status'));
+        } finally {
+            setSavingOutcome(null);
+        }
+    };
+
+    const renderOutcome = (field, label, icon, options) => {
+        const value = person?.[field];
+        return (
+            <View style={styles.outcomeBlock}>
+                <View style={styles.outcomeHeader}>
+                    <Icon name={icon} size={16} color={Colors.textLight} />
+                    <Text style={styles.outcomeLabel}>{label}</Text>
+                    <View style={[styles.outcomeBadge, { backgroundColor: outcomeColor(value) + '22' }]}>
+                        <Text style={[styles.outcomeBadgeText, { color: outcomeColor(value) }]} numberOfLines={1}>
+                            {value || 'Not set'}
+                        </Text>
+                    </View>
+                </View>
+                {canEdit && (
+                    <OutcomePicker
+                        options={options}
+                        value={value || ''}
+                        onChange={(v) => setOutcome(field, v)}
+                        instant
+                        saving={savingOutcome === field}
+                        disabled={!!offlineSavedAt || (savingOutcome && savingOutcome !== field)}
+                        placeholder={`Type the ${label.toLowerCase()}`}
+                    />
+                )}
+            </View>
+        );
     };
 
     const handleDelete = async () => {
@@ -259,6 +307,17 @@ const PersonDetailScreen = ({ route, navigation }) => {
                                     {savingFollowUp && <ActivityIndicator size="small" color={Colors.primary} style={{ marginLeft: 6 }} />}
                                 </View>
                             )}
+                        </View>
+                    </View>
+                )}
+
+                {!person?.is_deleted && (
+                    <View style={styles.section}>
+                        <Text style={styles.sectionTitle}>Call & Message Status</Text>
+                        <View style={styles.infoCard}>
+                            {renderOutcome('call_status', 'Call status', 'phone', CALL_STATUSES)}
+                            <View style={styles.outcomeDivider} />
+                            {renderOutcome('message_status', 'Message status', 'message-circle', MESSAGE_STATUSES)}
                         </View>
                     </View>
                 )}
@@ -562,6 +621,12 @@ const styles = StyleSheet.create({
         marginLeft: 8,
         flex: 1,
     },
+    outcomeBlock: { paddingVertical: 4 },
+    outcomeHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+    outcomeLabel: { fontSize: 14, fontWeight: '600', color: Colors.text, marginLeft: 8, flex: 1 },
+    outcomeBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, maxWidth: '55%' },
+    outcomeBadgeText: { fontSize: 12, fontWeight: '700' },
+    outcomeDivider: { height: 1, backgroundColor: Colors.border, marginVertical: 14 },
     followUpRow: {
         flexDirection: 'row',
         alignItems: 'center',

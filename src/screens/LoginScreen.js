@@ -8,6 +8,7 @@ import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-si
 import AppConfirmModal from '../components/AppConfirmModal';
 import CompanyPickerModal from '../components/CompanyPickerModal';
 import { saveSession } from '../api/session';
+import { rules, validate, hasErrors, clearError } from '../utils/validation';
 
 // Replace with your Web Client ID from Google Cloud Console
 const GOOGLE_WEB_CLIENT_ID = '84393753692-23ussfo15feh1nmpflkq2357348l3rid.apps.googleusercontent.com';
@@ -16,6 +17,7 @@ const LoginScreen = ({ navigation }) => {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
+    const [errors, setErrors] = useState({});
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
 
     React.useEffect(() => {
@@ -62,16 +64,12 @@ const LoginScreen = ({ navigation }) => {
     };
 
     const handleLogin = async () => {
-        if (!email || !password) {
-            setModalConfig({
-                visible: true,
-                title: 'Required',
-                message: 'Please enter your email and password.',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
+        const errs = validate({
+            email: [rules.required('Email address'), rules.email('Email address')],
+            password: [rules.required('Password')],
+        }, { email, password });
+        setErrors(errs);
+        if (hasErrors(errs)) return;
         setLoading(true);
         try {
             await submitLogin('/auth/login', { email: email.trim(), password });
@@ -140,15 +138,20 @@ const LoginScreen = ({ navigation }) => {
                         label="Email Address"
                         placeholder="name@company.com"
                         value={email}
-                        onChangeText={setEmail}
+                        onChangeText={(v) => { setEmail(v.trim()); clearError(setErrors, 'email'); }}
                         keyboardType="email-address"
+                        autoCapitalize="none"
+                        required
+                        error={errors.email}
                     />
                     <AppInput
                         label="Password"
                         placeholder="Enter your password"
                         value={password}
-                        onChangeText={setPassword}
+                        onChangeText={(v) => { setPassword(v); clearError(setErrors, 'password'); }}
                         secureTextEntry
+                        required
+                        error={errors.password}
                     />
 
                     <TouchableOpacity

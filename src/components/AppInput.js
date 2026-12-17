@@ -3,17 +3,18 @@ import { View, TextInput, Text, StyleSheet, TouchableOpacity, Platform } from 'r
 import { Colors } from '../theme/Colors';
 import { moderateScale, normalize } from '../theme/Scaling';
 import Icon from 'react-native-vector-icons/Feather';
+import { FieldLabel, FieldError } from './FormField';
 
 const AppInput = ({
     label, value, onChangeText, placeholder, secureTextEntry, keyboardType, error,
-    multiline, maxLength, autoCapitalize = 'none',
+    multiline, maxLength, autoCapitalize = 'none', required, editable = true, onBlur,
 }) => {
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
     return (
         <View style={styles.container}>
-            {label && <Text style={styles.label}>{label}</Text>}
-            <View style={[styles.inputContainer, multiline && styles.multilineContainer, error && styles.errorBorder]}>
+            {label ? <FieldLabel required={required}>{label}</FieldLabel> : null}
+            <View style={[styles.inputContainer, multiline && styles.multilineContainer, error && styles.errorBorder, !editable && styles.disabled]}>
                 <TextInput
                     style={[styles.input, multiline && styles.multilineInput]}
                     value={value}
@@ -25,6 +26,8 @@ const AppInput = ({
                     autoCapitalize={autoCapitalize}
                     multiline={multiline}
                     maxLength={maxLength}
+                    editable={editable}
+                    onBlur={onBlur}
                     textAlignVertical={multiline ? 'top' : 'center'}
                 />
                 {secureTextEntry && (
@@ -40,7 +43,7 @@ const AppInput = ({
                     </TouchableOpacity>
                 )}
             </View>
-            {error && <Text style={styles.errorText}>{error}</Text>}
+            <FieldError message={error} />
         </View>
     );
 };
@@ -84,6 +87,10 @@ const styles = StyleSheet.create({
     },
     errorBorder: {
         borderColor: Colors.danger,
+        borderWidth: 1.5,
+    },
+    disabled: {
+        backgroundColor: Colors.background,
     },
     errorText: {
         color: Colors.danger,

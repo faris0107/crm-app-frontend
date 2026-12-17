@@ -5,6 +5,7 @@ import apiClient from '../api/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import { FieldLabel, FieldError } from '../components/FormField';
 
 const ManageRolesScreen = ({ navigation }) => {
     const [roles, setRoles] = useState([]);
@@ -12,6 +13,7 @@ const ManageRolesScreen = ({ navigation }) => {
     const [newRole, setNewRole] = useState({ name: '', description: '' });
     const [editingRole, setEditingRole] = useState(null);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [nameError, setNameError] = useState('');
 
     const fetchRoles = async () => {
         try {
@@ -33,16 +35,11 @@ const ManageRolesScreen = ({ navigation }) => {
     };
 
     const handleSubmit = async () => {
-        if (!newRole.name) {
-            setModalConfig({
-                visible: true,
-                title: 'Required',
-                message: 'Role name is required',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
+        const name = newRole.name.trim();
+        if (!name) { setNameError('Role name is required'); return; }
+        if (!/^[A-Za-z0-9_ -]+$/.test(name)) { setNameError('Role name can contain only letters, numbers, spaces, - and _'); return; }
+        if (name.length > 30) { setNameError('Role name cannot exceed 30 characters'); return; }
+        setNameError('');
 
         setModalConfig({
             visible: true,
@@ -158,13 +155,16 @@ const ManageRolesScreen = ({ navigation }) => {
 
             <View style={styles.addSection}>
                 <Text style={styles.sectionLabel}>{editingRole ? 'Edit Role' : 'Create New Role'}</Text>
+                <FieldLabel required>Role Name</FieldLabel>
                 <TextInput
-                    style={styles.input}
+                    style={[styles.input, nameError ? { borderColor: Colors.danger, borderWidth: 1.5 } : null]}
                     placeholder="Role Name (e.g. CONSULTANT)"
                     value={newRole.name}
-                    onChangeText={(v) => setNewRole({ ...newRole, name: v })}
+                    onChangeText={(v) => { setNewRole({ ...newRole, name: v }); setNameError(''); }}
                     placeholderTextColor={Colors.textLight}
+                    maxLength={30}
                 />
+                <FieldError message={nameError} style={{ marginTop: -4, marginBottom: 8 }} />
                 <TextInput
                     style={[styles.input, { height: 60 }]}
                     placeholder="Description"

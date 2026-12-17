@@ -12,6 +12,10 @@ import { TextInput, Platform } from 'react-native';
 import PhoneInput from 'react-native-phone-number-input';
 import { useRef } from 'react';
 import { addDaysLocal, formatDateOnly, isValidDateOnly, FOLLOW_UP_PRESETS } from '../utils/dates';
+import { FieldLabel, FieldError, RequiredNote, FormErrorBanner } from '../components/FormField';
+import { rules, validate, hasErrors, clearError } from '../utils/validation';
+import OutcomePicker from '../components/OutcomePicker';
+import { CALL_STATUSES, MESSAGE_STATUSES } from '../utils/contactStatus';
 import { appAlert } from '../components/AppAlert';
 
 const NOTES_MAX_LENGTH = 500;
@@ -52,6 +56,8 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         city: person?.city || '',
         area: person?.area || '',
         follow_up_date: person?.follow_up_date ? String(person.follow_up_date).slice(0, 10) : '',
+        call_status: person?.call_status || '',
+        message_status: person?.message_status || '',
     });
     const [newTagText, setNewTagText] = useState('');
     const [mobileRaw, setMobileRaw] = useState('');
@@ -68,6 +74,13 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
     const [loading, setLoading] = useState(false);
     const phoneInput = useRef(null);
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
+    const scrollRef = React.useRef(null);
+    // Sets a text field and clears its error once the user edits it
+    const setField = (field, value) => {
+        setForm(prev => ({ ...prev, [field]: value }));
+        clearError(setErrors, field);
+    };
 
     useEffect(() => {
         const checkPermission = async () => {
@@ -152,16 +165,6 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
     };
 
     const handleSave = async () => {
-        if (!form.name) {
-            setModalConfig({
-                visible: true,
-                title: 'Missing Details',
-                message: 'Full Name is a required field.',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
-        }
 
         // --- Number Validation ---
         let mobileToSave = form.mobile;
@@ -174,29 +177,24 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
             }
         }
 
+        const errs = validate({
+            name: [rules.required('Full name'), rules.minLength('Full name', 2), rules.maxLength('Full name', 100)],
+            text_id: [rules.maxLength('Contact ID', 50)],
+            referred_by: [rules.maxLength('Referred by', 100)],
+            notes: [rules.maxLength('Notes', NOTES_MAX_LENGTH)],
+            call_status: [rules.maxLength('Call status', 100)],
+            message_status: [rules.maxLength('Message status', 100)],
+        }, form);
         if (form.follow_up_date && !isValidDateOnly(form.follow_up_date)) {
-            setModalConfig({
-                visible: true,
-                title: 'Invalid Date',
-                message: 'Enter the follow-up date as YYYY-MM-DD (for example 2026-12-31), or pick one of the quick options.',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
-            return;
+            errs.follow_up_date = 'Enter a real date as YYYY-MM-DD (e.g. 2026-12-31), or tap a quick option';
         }
-
-        if (mobileToSave && mobileToSave.trim() !== '') {
-            const isValid = phoneInput.current?.isValidNumber(mobileToSave);
-            if (!isValid) {
-                setModalConfig({
-                    visible: true,
-                    title: 'Invalid Number',
-                    message: 'Please enter a valid mobile number or leave it empty.',
-                    confirmText: 'OK',
-                    onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-                });
-                return;
-            }
+        if (mobileToSave && mobileToSave.trim() !== '' && !phoneInput.current?.isValidNumber(mobileToSave)) {
+            errs.mobile = 'Enter a valid mobile number for the selected country, or leave it empty';
+        }
+        setErrors(errs);
+        if (hasErrors(errs)) {
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
+            return;
         }
 
         setModalConfig({
@@ -221,6 +219,8 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                         city: form.city.trim() || null,
                         area: form.area.trim() || null,
                         follow_up_date: form.follow_up_date || null,
+                        call_status: form.call_status.trim() || null,
+                        message_status: form.message_status.trim() || null,
                     };
                 await submit(payload);
             }
@@ -268,6 +268,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                             }
                         });
                     } else if ((data.code === 'DUPLICATE_MOBILE' || data.code === 'DUPLICATE_ID') && data.existing?.id) {
+                        setErrors({ [data.code === 'DUPLICATE_MOBILE' ? 'mobile' : 'text_id']: data.message });
                         setModalConfig({
                             visible: true,
                             title: 'Already in your contacts',
@@ -539,15 +540,21 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                <FormErrorBanner count={Object.keys(errors).length} />
+                <RequiredNote />
                 <AppInput
-                    label="Full Name *"
+                    label="Full Name"
+                    required
                     value={form.name}
-                    onChangeText={(v) => setForm({ ...form, name: v })}
+                    onChangeText={(v) => setField('name', v)}
                     placeholder="Enter name"
+                    autoCapitalize="words"
+                    maxLength={100}
+                    error={errors.name}
                 />
 
-                <Text style={styles.label}>Mobile Number</Text>
+                <FieldLabel style={styles.label}>Mobile Number</FieldLabel>
                 <PhoneInput
                     ref={phoneInput}
                     defaultValue={form.mobile}
@@ -555,23 +562,27 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     layout="first"
                     onChangeText={(text) => {
                         setMobileRaw(text);
+                        clearError(setErrors, 'mobile');
                     }}
                     onChangeFormattedText={(text) => {
                         setForm(prev => ({ ...prev, mobile: text }));
                     }}
-                    containerStyle={styles.phoneInputContainer}
+                    containerStyle={[styles.phoneInputContainer, errors.mobile && styles.errorBorder]}
                     textContainerStyle={styles.phoneTextContainer}
                     textInputStyle={styles.phoneInputText}
                     codeTextStyle={styles.phoneCodeText}
                     placeholder="Enter mobile number"
                     disableArrowIcon={false}
                 />
+                <FieldError message={errors.mobile} />
 
                 <AppInput
                     label="Contact ID"
                     value={form.text_id}
-                    onChangeText={(v) => setForm({ ...form, text_id: v })}
+                    onChangeText={(v) => setField('text_id', v)}
                     placeholder="e.g. PERS001"
+                    maxLength={50}
+                    error={errors.text_id}
                 />
 
                 <Text style={styles.label}>Pipeline Status</Text>
@@ -613,7 +624,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                             <TouchableOpacity
                                 key={p.label}
                                 style={[styles.followUpChip, active && styles.followUpChipActive]}
-                                onPress={() => setForm(prev => ({ ...prev, follow_up_date: value }))}
+                                onPress={() => setField('follow_up_date', value)}
                             >
                                 <Text style={[styles.followUpChipText, active && { color: Colors.white }]}>{p.label}</Text>
                             </TouchableOpacity>
@@ -622,7 +633,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     {!!form.follow_up_date && (
                         <TouchableOpacity
                             style={[styles.followUpChip, { backgroundColor: Colors.border }]}
-                            onPress={() => setForm(prev => ({ ...prev, follow_up_date: '' }))}
+                            onPress={() => setField('follow_up_date', '')}
                         >
                             <Text style={[styles.followUpChipText, { color: Colors.textLight }]}>Clear</Text>
                         </TouchableOpacity>
@@ -630,13 +641,34 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 </View>
                 <AppInput
                     value={form.follow_up_date}
-                    onChangeText={(v) => setForm(prev => ({ ...prev, follow_up_date: v.replace(/[^\d-]/g, '').slice(0, 10) }))}
+                    onChangeText={(v) => setField('follow_up_date', v.replace(/[^\d-]/g, '').slice(0, 10))}
                     placeholder="Or type a date: YYYY-MM-DD"
                     keyboardType="numbers-and-punctuation"
+                    error={errors.follow_up_date}
                 />
                 {isValidDateOnly(form.follow_up_date) && (
                     <Text style={styles.hintText}>Follow up on {formatDateOnly(form.follow_up_date)}</Text>
                 )}
+
+                <View style={styles.divider} />
+
+                <FieldLabel style={styles.label}>Call Status</FieldLabel>
+                <OutcomePicker
+                    options={CALL_STATUSES}
+                    value={form.call_status}
+                    onChange={(v) => setField('call_status', v)}
+                    placeholder="Type the call status"
+                />
+                <FieldError message={errors.call_status} />
+
+                <FieldLabel style={[styles.label, { marginTop: 16 }]}>Message Status</FieldLabel>
+                <OutcomePicker
+                    options={MESSAGE_STATUSES}
+                    value={form.message_status}
+                    onChange={(v) => setField('message_status', v)}
+                    placeholder="Type the message status"
+                />
+                <FieldError message={errors.message_status} />
 
                 <View style={styles.divider} />
 
@@ -677,8 +709,10 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 <AppInput
                     label="Referred By"
                     value={form.referred_by}
-                    onChangeText={(v) => setForm({ ...form, referred_by: v })}
+                    onChangeText={(v) => setField('referred_by', v)}
                     placeholder="Enter who referred this contact"
+                    maxLength={100}
+                    error={errors.referred_by}
                 />
 
                 <View style={styles.divider} />
@@ -718,7 +752,8 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 <AppInput
                     label="Notes"
                     value={form.notes}
-                    onChangeText={(v) => setForm({ ...form, notes: v })}
+                    onChangeText={(v) => setField('notes', v)}
+                    error={errors.notes}
                     placeholder="Add notes about this contact"
                     multiline
                     maxLength={NOTES_MAX_LENGTH}
@@ -1044,6 +1079,7 @@ const styles = StyleSheet.create({
     fixedSaveBtn: {
         marginTop: 0,
     },
+    errorBorder: { borderColor: Colors.danger, borderWidth: 1.5 },
     phoneInputContainer: {
         width: '100%',
         backgroundColor: Colors.white,

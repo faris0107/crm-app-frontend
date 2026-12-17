@@ -7,6 +7,8 @@ import apiClient from '../api/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
+import { RequiredNote, FormErrorBanner } from '../components/FormField';
+import { rules, validate, hasErrors, clearError, serverFieldError } from '../utils/validation';
 
 const EditCompanyScreen = ({ route, navigation }) => {
     const { company } = route.params;
@@ -19,16 +21,23 @@ const EditCompanyScreen = ({ route, navigation }) => {
         active: company.active
     });
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
+    const [errors, setErrors] = useState({});
+    const scrollRef = React.useRef(null);
+    const setField = (field, value) => {
+        setFormData(prev => ({ ...prev, [field]: value }));
+        clearError(setErrors, field);
+    };
 
     const handleUpdate = async () => {
-        if (!formData.name || !formData.code) {
-            setModalConfig({
-                visible: true,
-                title: 'Required',
-                message: 'Company Name and Code are required fields.',
-                confirmText: 'OK',
-                onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
-            });
+        const errs = validate({
+            name: [rules.required('Company name'), rules.minLength('Company name', 2), rules.maxLength('Company name', 100)],
+            code: [rules.required('Company code'), rules.maxLength('Company code', 20)],
+            primary_email: [rules.email('Business email')],
+            primary_mobile: [rules.mobile('Business mobile')],
+        }, formData);
+        setErrors(errs);
+        if (hasErrors(errs)) {
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
             return;
         }
 
@@ -55,10 +64,14 @@ const EditCompanyScreen = ({ route, navigation }) => {
                         }
                     });
                 } catch (error) {
+                    const m = error.response?.data?.message || '';
+                    const f = serverFieldError(m);
+                    const map = { email: 'primary_email', mobile: 'primary_mobile', code: 'code', name: 'name' };
+                    if (f && map[f]) setErrors({ [map[f]]: m });
                     setModalConfig({
                         visible: true,
-                        title: 'Error',
-                        message: error.response?.data?.message || 'Failed to update company',
+                        title: 'Could not update company',
+                        message: m || 'Failed to update company',
                         confirmText: 'OK',
                         type: 'danger',
                         onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false }))
@@ -80,26 +93,38 @@ const EditCompanyScreen = ({ route, navigation }) => {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                <FormErrorBanner count={Object.keys(errors).length} />
+                <RequiredNote />
                 <AppInput
-                    label="Company Name *"
+                    label="Company Name"
+                    required
+                    error={errors.name}
                     value={formData.name}
-                    onChangeText={(v) => setFormData({ ...formData, name: v })}
+                    onChangeText={(v) => setField('name', v)}
+                    autoCapitalize="words"
                 />
                 <AppInput
-                    label="Company Code *"
+                    label="Company Code"
+                    required
+                    error={errors.code}
                     value={formData.code}
-                    onChangeText={(v) => setFormData({ ...formData, code: v.toUpperCase() })}
+                    onChangeText={(v) => setField('code', v.toUpperCase().replace(/\s/g, ''))}
+                    maxLength={20}
                 />
                 <AppInput
                     label="Business Email"
+                    error={errors.primary_email}
                     value={formData.primary_email}
-                    onChangeText={(v) => setFormData({ ...formData, primary_email: v })}
+                    onChangeText={(v) => setField('primary_email', v.trim())}
+                    keyboardType="email-address"
                 />
                 <AppInput
                     label="Business Mobile"
+                    error={errors.primary_mobile}
                     value={formData.primary_mobile}
-                    onChangeText={(v) => setFormData({ ...formData, primary_mobile: v })}
+                    onChangeText={(v) => setField('primary_mobile', v)}
+                    keyboardType="phone-pad"
                 />
 
                 <View style={styles.statusToggle}>
