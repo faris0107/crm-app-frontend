@@ -65,14 +65,15 @@ const LoginScreen = ({ navigation }) => {
 
     const handleLogin = async () => {
         const errs = validate({
-            email: [rules.required('Email address'), rules.email('Email address')],
+            email: [rules.required('User ID or email')],
             password: [rules.required('Password')],
         }, { email, password });
         setErrors(errs);
         if (hasErrors(errs)) return;
         setLoading(true);
         try {
-            await submitLogin('/auth/login', { email: email.trim(), password });
+            // "login" = User ID or email; the server works out which
+            await submitLogin('/auth/login', { login: email.trim(), email: email.trim(), password });
         } catch (error) {
             setModalConfig({
                 visible: true,
@@ -135,11 +136,10 @@ const LoginScreen = ({ navigation }) => {
 
                 <View style={styles.card}>
                     <AppInput
-                        label="Email Address"
-                        placeholder="name@company.com"
+                        label="User ID or Email"
+                        placeholder="e.g. ravi01"
                         value={email}
                         onChangeText={(v) => { setEmail(v.trim()); clearError(setErrors, 'email'); }}
-                        keyboardType="email-address"
                         autoCapitalize="none"
                         required
                         error={errors.email}

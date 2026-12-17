@@ -241,7 +241,7 @@ const UserListScreen = ({ navigation }) => {
                                 <Icon name="info" size={12} color={Colors.primary} style={{ marginLeft: 4 }} />
                             )}
                         </View>
-                        <Text style={styles.userEmail}>{item.email}</Text>
+                        <Text style={styles.userEmail}>{item.login_id ? `@${item.login_id} · ${item.email}` : item.email}</Text>
                         {item.user_code && <Text style={styles.userCode}>Code: {item.user_code}</Text>}
                         {item.Parent && (
                             <Text style={styles.parentName}>Reports to: {item.Parent.name}</Text>

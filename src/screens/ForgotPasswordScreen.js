@@ -17,22 +17,23 @@ const ForgotPasswordScreen = ({ navigation }) => {
     const [errors, setErrors] = useState({});
 
     const handleSendOTP = async () => {
-        const errs = validate({ email: [rules.required('Email address'), rules.email('Email address')] }, { email });
+        const errs = validate({ email: [rules.required('User ID or email')] }, { email });
         setErrors(errs);
         if (hasErrors(errs)) return;
 
         setLoading(true);
         try {
-            await apiClient.post('/auth/forgot-password/request', { email });
+            const res = await apiClient.post('/auth/forgot-password/request', { login: email, email });
+            const sentTo = res.data?.sent_to || 'your email';
             setModalConfig({
                 visible: true,
-                title: 'OTP Sent',
-                message: 'A password reset code has been sent to your email.',
+                title: 'Code Sent',
+                message: `A password reset code has been sent to ${sentTo}.`,
                 confirmText: 'OK',
                 type: 'success',
                 onConfirm: () => {
                     setModalConfig(prev => ({ ...prev, visible: false }));
-                    navigation.navigate('ResetPassword', { email });
+                    navigation.navigate('ResetPassword', { email, sentTo });
                 }
             });
         } catch (error) {
@@ -65,17 +66,16 @@ const ForgotPasswordScreen = ({ navigation }) => {
                 </View>
 
                 <Text style={styles.instruction}>
-                    Enter your registered email address and we'll send you a code to reset your password.
+                    Enter your User ID or registered email and we'll email you a code to reset your password.
                 </Text>
 
                 <AppInput
-                    label="Email Address"
+                    label="User ID or Email"
                     required
-                    placeholder="name@example.com"
+                    placeholder="e.g. ravi01"
                     value={email}
                     onChangeText={(v) => { setEmail(v.trim()); clearError(setErrors, 'email'); }}
                     error={errors.email}
-                    keyboardType="email-address"
                     autoCapitalize="none"
                 />
 

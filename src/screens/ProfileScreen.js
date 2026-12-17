@@ -105,6 +105,7 @@ const ProfileScreen = ({ navigation }) => {
                 <View style={styles.profileCard}>
                     <View style={styles.avatar} />
                     <Text style={styles.name}>{user?.name}</Text>
+                    {!!user?.login_id && <Text style={styles.email}>User ID: {user.login_id}</Text>}
                     <Text style={styles.email}>{user?.email}</Text>
                     <Text style={styles.workspaceName}>{user?.workspace}</Text>
                     <View style={styles.roleBadge}>

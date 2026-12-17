@@ -11,7 +11,8 @@ import { RequiredNote } from '../components/FormField';
 import { rules, validate, hasErrors, clearError } from '../utils/validation';
 
 const ResetPasswordScreen = ({ route, navigation }) => {
-    const { email } = route.params;
+    // email = what the person typed (User ID or email); sentTo = masked address the code went to
+    const { email, sentTo } = route.params;
     const [otp, setOtp] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -32,6 +33,7 @@ const ResetPasswordScreen = ({ route, navigation }) => {
         setLoading(true);
         try {
             await apiClient.post('/auth/forgot-password/reset', {
+                login: email,
                 email,
                 otp,
                 newPassword
@@ -73,7 +75,7 @@ const ResetPasswordScreen = ({ route, navigation }) => {
 
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                 <Text style={styles.instruction}>
-                    We've sent a 6-digit code to {email}. Enter it below along with your new password.
+                    We've sent a 6-digit code to {sentTo || email}. Enter it below along with your new password.
                 </Text>
 
                 <AppInput

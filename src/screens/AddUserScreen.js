@@ -10,6 +10,7 @@ import AppConfirmModal from '../components/AppConfirmModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FieldLabel, FieldError, RequiredNote, FormErrorBanner } from '../components/FormField';
 import { Bone } from '../components/Skeleton';
+import { useLoginIdField, LoginIdInput } from '../components/LoginIdField';
 import { rules, validate, hasErrors, serverFieldError } from '../utils/validation';
 
 const AddUserScreen = ({ navigation, route }) => {
@@ -34,6 +35,15 @@ const AddUserScreen = ({ navigation, route }) => {
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
     const [errors, setErrors] = useState({});
     const scrollRef = React.useRef(null);
+    // Sign-in User ID. Looking up the email (new user, or email changed) finds people who
+    // already have an account in another company: their ID is reused and locked.
+    const emailChanged = !editUser || formData.email.trim().toLowerCase() !== (editUser.email || '').toLowerCase();
+    const loginField = useLoginIdField({
+        initialLoginId: editUser?.login_id || '',
+        email: emailChanged ? formData.email : '',
+        enabled: true,
+    });
+    const existingPerson = !!loginField.person; // keeps their own password
 
     // Updates a field and clears its error as soon as the user changes it
     // alsoClear: other error keys that this change resolves (e.g. picking a role clears the parent errors)
@@ -195,7 +205,7 @@ const AddUserScreen = ({ navigation, route }) => {
         const errs = validate({
             name: [rules.required('Full name'), rules.minLength('Full name', 2), rules.maxLength('Full name', 100)],
             email: [rules.required('Email address'), rules.email('Email address')],
-            password: editUser
+            password: (editUser || existingPerson)
                 ? [rules.minLength('Password', 6)]
                 : [rules.required('Temporary password'), rules.minLength('Password', 6)],
             user_code: [rules.maxLength('User code', 20),
@@ -203,6 +213,8 @@ const AddUserScreen = ({ navigation, route }) => {
             role_id: [rules.selected('a role')],
         }, formData);
 
+        const loginIdMsg = loginField.validate(!editUser && loginField.required);
+        if (loginIdMsg) errs.login_id = loginIdMsg;
         if (selectedRole === 'L1' && !formData.parent_id) errs.parent_id = 'Please select the reporting Admin';
         if (selectedRole === 'L2') {
             if (!selectedAdminId) errs.admin = 'Please select an Admin';
@@ -234,10 +246,11 @@ const AddUserScreen = ({ navigation, route }) => {
                 setLoading(true);
                 try {
                     let res;
+                    const payload = { ...formData, login_id: loginField.loginId || undefined };
                     if (editUser) {
-                        res = await apiClient.put(`/users/${editUser.id}`, formData);
+                        res = await apiClient.put(`/users/${editUser.id}`, payload);
                     } else {
-                        res = await apiClient.post('/users', formData);
+                        res = await apiClient.post('/users', payload);
                     }
                     setModalConfig({
                         visible: true,
@@ -256,8 +269,9 @@ const AddUserScreen = ({ navigation, route }) => {
                 } catch (error) {
                     const message = error.response?.data?.message || `Failed to ${editUser ? 'update' : 'add'} user`;
                     // "User with this email already exists…" → show it under the email field too
-                    const field = serverFieldError(message);
-                    if (field && ['name', 'email'].includes(field)) setErrors({ [field]: message });
+                    const serverField = error.response?.data?.field;
+                    const field = serverField || serverFieldError(message);
+                    if (field && ['name', 'email', 'login_id'].includes(field)) setErrors({ [field]: message });
                     setModalConfig({
                         visible: true,
                         title: 'Could not save',
@@ -336,15 +350,25 @@ const AddUserScreen = ({ navigation, route }) => {
                     autoCapitalize="none"
                     error={errors.email}
                 />
-                <AppInput
-                    label={editUser ? "Reset Password (optional)" : "Temporary Password"}
-                    required={!editUser}
-                    placeholder="At least 6 characters"
-                    secureTextEntry
-                    value={formData.password}
-                    onChangeText={(v) => setField('password', v)}
-                    error={errors.password}
+                <LoginIdInput
+                    field={loginField}
+                    required={!editUser && loginField.required}
+                    error={errors.login_id}
+                    onChange={() => setErrors(prev => { const n = { ...prev }; delete n.login_id; return n; })}
                 />
+                {existingPerson ? (
+                    <Text style={styles.passwordNote}>Password: this person keeps their current password.</Text>
+                ) : (
+                    <AppInput
+                        label={editUser ? "Reset Password (optional)" : "Temporary Password"}
+                        required={!editUser}
+                        placeholder="At least 6 characters"
+                        secureTextEntry
+                        value={formData.password}
+                        onChangeText={(v) => setField('password', v)}
+                        error={errors.password}
+                    />
+                )}
                 <AppInput
                     label="User Code"
                     placeholder="e.g. ADM001"
@@ -719,6 +743,7 @@ const styles = StyleSheet.create({
     },
     submitBtn: { marginTop: 32, marginBottom: 20 },
     errorBorder: { borderColor: Colors.danger, borderWidth: 1.5 },
+    passwordNote: { fontSize: 13, color: Colors.textLight, marginLeft: 4, marginVertical: 8 },
     fieldErrorGap: { marginTop: -4, marginBottom: 8 },
     auditContainer: {
         marginTop: 10,

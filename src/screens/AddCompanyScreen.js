@@ -9,6 +9,7 @@ import { moderateScale, normalize } from '../theme/Scaling';
 import AppConfirmModal from '../components/AppConfirmModal';
 import { RequiredNote, FormErrorBanner } from '../components/FormField';
 import { rules, validate, hasErrors, clearError, serverFieldError } from '../utils/validation';
+import { useLoginIdField, LoginIdInput } from '../components/LoginIdField';
 
 const AddCompanyScreen = ({ navigation }) => {
     const [loading, setLoading] = useState(false);
@@ -24,6 +25,9 @@ const AddCompanyScreen = ({ navigation }) => {
     const [modalConfig, setModalConfig] = useState({ visible: false, title: '', message: '', onConfirm: () => { } });
     const [errors, setErrors] = useState({});
     const scrollRef = React.useRef(null);
+    // Admin's sign-in User ID; an admin who already has an account keeps theirs (and their password)
+    const adminLogin = useLoginIdField({ email: formData.admin_email });
+    const existingAdmin = !!adminLogin.person;
     const setField = (field, value) => {
         setFormData(prev => ({ ...prev, [field]: value }));
         clearError(setErrors, field);
@@ -38,9 +42,13 @@ const AddCompanyScreen = ({ navigation }) => {
             primary_mobile: [rules.mobile('Business mobile')],
             admin_name: [rules.required('Admin full name'), rules.minLength('Admin full name', 2)],
             admin_email: [rules.required('Admin email'), rules.email('Admin email')],
-            // Optional: an admin who already has an account (in another company) keeps their password
-            admin_password: [rules.minLength('Admin password', 6)],
+            // An admin who already has an account (in another company) keeps their password
+            admin_password: existingAdmin
+                ? []
+                : [rules.required('Admin password'), rules.minLength('Admin password', 6)],
         }, formData);
+        const adminLoginMsg = adminLogin.validate(adminLogin.required);
+        if (adminLoginMsg) errs.admin_login_id = adminLoginMsg;
         setErrors(errs);
         if (hasErrors(errs)) {
             scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -57,7 +65,11 @@ const AddCompanyScreen = ({ navigation }) => {
                 setModalConfig(prev => ({ ...prev, visible: false }));
                 setLoading(true);
                 try {
-                    const res = await apiClient.post('/companies', formData);
+                    const res = await apiClient.post('/companies', {
+                        ...formData,
+                        admin_password: existingAdmin ? undefined : formData.admin_password,
+                        admin_login_id: adminLogin.loginId || undefined,
+                    });
                     setModalConfig({
                         visible: true,
                         title: 'Success',
@@ -76,7 +88,9 @@ const AddCompanyScreen = ({ navigation }) => {
                     const m = error.response?.data?.message || '';
                     const f = serverFieldError(m);
                     const map = { email: 'primary_email', mobile: 'primary_mobile', code: 'code', name: 'name' };
-                    if (/admin password/i.test(m)) {
+                    if (error.response?.data?.field === 'admin_login_id') {
+                        setErrors({ admin_login_id: m });
+                    } else if (/admin password/i.test(m)) {
                         setErrors({ admin_password: 'This admin is new, so please set a password (at least 6 characters)' });
                     } else if (f && map[f]) setErrors({ [map[f]]: m });
                     setModalConfig({
@@ -162,18 +176,26 @@ const AddCompanyScreen = ({ navigation }) => {
                     onChangeText={(v) => setField('admin_email', v.trim())}
                     keyboardType="email-address"
                 />
-                <AppInput
-                    label="Admin Password"
-                    error={errors.admin_password}
-                    placeholder="At least 6 characters"
-                    secureTextEntry
-                    value={formData.admin_password}
-                    onChangeText={(v) => setField('admin_password', v)}
+                <LoginIdInput
+                    field={adminLogin}
+                    label="Admin User ID"
+                    required={adminLogin.required}
+                    error={errors.admin_login_id}
+                    onChange={() => clearError(setErrors, 'admin_login_id')}
                 />
-                <Text style={styles.hint}>
-                    Needed only for a new admin. If this email already has an account in another company,
-                    leave it empty: the same person is added as admin and keeps their current password.
-                </Text>
+                {existingAdmin ? (
+                    <Text style={styles.hint}>Password: this admin keeps their current password.</Text>
+                ) : (
+                    <AppInput
+                        label="Admin Password"
+                        required
+                        error={errors.admin_password}
+                        placeholder="At least 6 characters"
+                        secureTextEntry
+                        value={formData.admin_password}
+                        onChangeText={(v) => setField('admin_password', v)}
+                    />
+                )}
 
                 <AppButton
                     title="Create Company"

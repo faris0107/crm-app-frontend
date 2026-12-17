@@ -82,6 +82,7 @@ const UserDetailScreen = ({ route, navigation }) => {
                 <View style={styles.section}>
                     <Text style={styles.sectionTitle}>Account Information</Text>
                     <View style={styles.infoCard}>
+                        <InfoItem label="User ID" value={user?.login_id || 'Not set (signs in with email)'} icon="at-sign" />
                         <InfoItem label="Email" value={user?.email} icon="mail" />
                         <InfoItem label="User Code" value={user?.user_code || 'N/A'} icon="hash" />
                         <InfoItem label="Status" value={user?.active ? 'Active' : 'Inactive'} icon="activity" />
