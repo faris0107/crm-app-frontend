@@ -18,6 +18,7 @@ import OutcomePicker from '../components/OutcomePicker';
 import { CALL_STATUSES, MESSAGE_STATUSES } from '../utils/contactStatus';
 import { appAlert } from '../components/AppAlert';
 import SuggestInput, { matchSuggestions, SuggestionList } from '../components/SuggestInput';
+import { countryNames, stateNames, cityNames } from '../utils/locationOptions';
 
 // "a, b" -> ['a', 'b']: tags typed or pasted with commas become separate tags
 const splitTags = (text) => String(text || '').split(',').map(t => t.trim()).filter(Boolean);
@@ -77,6 +78,19 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
     const [tagFocused, setTagFocused] = useState(false);
     // Values used on earlier contacts of this company, suggested while typing
     const [usedValues, setUsedValues] = useState({ countries: [], states: [], cities: [], areas: [], tags: [] });
+    // Suggestions: values used before first, then the country / state / city lists
+    const countryOptions = React.useMemo(
+        () => [...usedValues.countries, ...countryNames()],
+        [usedValues.countries]
+    );
+    const stateOptions = React.useMemo(
+        () => [...stateNames(form.country), ...usedValues.states],
+        [form.country, usedValues.states]
+    );
+    const cityOptions = React.useMemo(
+        () => [...cityNames(form.country, form.state), ...usedValues.cities],
+        [form.country, form.state, usedValues.cities]
+    );
 
     const [statuses, setStatuses] = useState([]);
     const [allUsers, setAllUsers] = useState([]);
@@ -746,7 +760,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 <Text style={styles.sectionHeading}>Location</Text>
 
                 <SuggestInput
-                    options={usedValues.countries}
+                    options={countryOptions}
                     label="Country"
                     value={form.country}
                     onChangeText={(v) => setForm(prev => ({ ...prev, country: v }))}
@@ -754,7 +768,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     autoCapitalize="words"
                 />
                 <SuggestInput
-                    options={usedValues.states}
+                    options={stateOptions}
                     label="State"
                     value={form.state}
                     onChangeText={(v) => setForm(prev => ({ ...prev, state: v }))}
@@ -762,7 +776,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     autoCapitalize="words"
                 />
                 <SuggestInput
-                    options={usedValues.cities}
+                    options={cityOptions}
                     label="City"
                     value={form.city}
                     onChangeText={(v) => setForm(prev => ({ ...prev, city: v }))}

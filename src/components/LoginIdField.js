@@ -7,8 +7,8 @@ import { Colors } from '../theme/Colors';
 import { EMAIL_RE } from '../utils/validation';
 
 /**
- * Sign-in User ID rules (same as the server): 4-20 letters and numbers,
- * at least one letter and one number. Stored lowercase.
+ * Sign-in User ID rules (same as the server): 4-20 letters and/or numbers
+ * (letters only, numbers only or both). Stored lowercase.
  */
 export const loginIdError = (value) => {
     const v = (value || '').trim().toLowerCase();
@@ -16,7 +16,6 @@ export const loginIdError = (value) => {
     if (v.length < 4) return 'User ID must be at least 4 characters';
     if (v.length > 20) return 'User ID cannot exceed 20 characters';
     if (!/^[a-z0-9]+$/.test(v)) return 'User ID can contain only letters and numbers (no spaces or symbols)';
-    if (!/[a-z]/.test(v) || !/\d/.test(v)) return 'User ID must contain at least one letter and one number (e.g. ravi01)';
     return '';
 };
 
@@ -152,7 +151,7 @@ export const LoginIdInput = ({ field, label = 'User ID', error, onChange, editab
                 </View>
             )}
             {!error && !locked && !loginId && (
-                <Text style={styles.hint}>4-20 letters and numbers, with at least one of each. Used to sign in.</Text>
+                <Text style={styles.hint}>4-20 letters and/or numbers, e.g. ravi, 1024 or ravi01. Used to sign in.</Text>
             )}
             {!!person && (
                 <View style={styles.note}>
