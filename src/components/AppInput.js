@@ -7,7 +7,8 @@ import { FieldLabel, FieldError } from './FormField';
 
 const AppInput = ({
     label, value, onChangeText, placeholder, secureTextEntry, keyboardType, error,
-    multiline, maxLength, autoCapitalize = 'none', required, editable = true, onBlur,
+    multiline, maxLength, autoCapitalize = 'none', required, editable = true, onBlur, onFocus,
+    onSubmitEditing, blurOnSubmit, returnKeyType,
 }) => {
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
@@ -28,6 +29,10 @@ const AppInput = ({
                     maxLength={maxLength}
                     editable={editable}
                     onBlur={onBlur}
+                    onFocus={onFocus}
+                    onSubmitEditing={onSubmitEditing}
+                    blurOnSubmit={blurOnSubmit}
+                    returnKeyType={returnKeyType}
                     textAlignVertical={multiline ? 'top' : 'center'}
                 />
                 {secureTextEntry && (

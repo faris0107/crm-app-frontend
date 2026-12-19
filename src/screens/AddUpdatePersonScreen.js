@@ -17,6 +17,19 @@ import { rules, validate, hasErrors, clearError } from '../utils/validation';
 import OutcomePicker from '../components/OutcomePicker';
 import { CALL_STATUSES, MESSAGE_STATUSES } from '../utils/contactStatus';
 import { appAlert } from '../components/AppAlert';
+import SuggestInput, { matchSuggestions, SuggestionList } from '../components/SuggestInput';
+
+// "a, b" -> ['a', 'b']: tags typed or pasted with commas become separate tags
+const splitTags = (text) => String(text || '').split(',').map(t => t.trim()).filter(Boolean);
+
+// Adds new tags, skipping ones already there (case-insensitive)
+const mergeTags = (tags, additions) => {
+    const out = [...tags];
+    for (const t of additions) {
+        if (!out.some(x => x.toLowerCase() === t.toLowerCase())) out.push(t);
+    }
+    return out;
+};
 
 const NOTES_MAX_LENGTH = 500;
 
@@ -26,7 +39,7 @@ const parseTags = (tags) => {
     if (typeof tags === 'string') {
         try {
             // Handle both valid JSON and single-quoted "JSON" like strings
-            const parsed = JSON.parse(tags.replace(/'/g, '"'));
+            const parsed = JSON.parse(tags);
             return Array.isArray(parsed) ? parsed : [];
         } catch (e) {
             // If it's a plain string like "tag1, tag2", split it or return as single item
@@ -61,7 +74,9 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
     });
     const [newTagText, setNewTagText] = useState('');
     const [mobileRaw, setMobileRaw] = useState('');
-    const [isAddingTag, setIsAddingTag] = useState(false);
+    const [tagFocused, setTagFocused] = useState(false);
+    // Values used on earlier contacts of this company, suggested while typing
+    const [usedValues, setUsedValues] = useState({ countries: [], states: [], cities: [], areas: [], tags: [] });
 
     const [statuses, setStatuses] = useState([]);
     const [allUsers, setAllUsers] = useState([]);
@@ -118,6 +133,11 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     setForm(prev => ({ ...prev, assigned_to: prev.assigned_to || parsed.id }));
                 }
             }
+
+            const contextId = person?.entity_id || effectiveEntityId;
+            apiClient.get('/people/filter-options', contextId ? { headers: { 'X-Company-Context': contextId } } : {})
+                .then(res => setUsedValues(prev => ({ ...prev, ...res.data })))
+                .catch(() => {});
 
             const [sRes, uRes] = await Promise.all([
                 apiClient.get('/statuses'),
@@ -209,7 +229,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 const payload = {
                         ...form,
                         mobile: mobileToSave,
-                        tags: form.tags,
+                        tags: mergeTags(form.tags, splitTags(newTagText)),
                         status_id: form.status_id || null,
                         assigned_to: form.assigned_to || null,
                         referred_by: form.referred_by || null,
@@ -313,14 +333,12 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         }));
     };
 
-    const addTag = () => {
-        if (newTagText.trim()) {
-            if (!form.tags.includes(newTagText.trim())) {
-                setForm(prev => ({ ...prev, tags: [...prev.tags, newTagText.trim()] }));
-            }
-            setNewTagText('');
-            setIsAddingTag(false);
+    const addTag = (text = newTagText) => {
+        const additions = splitTags(text);
+        if (additions.length) {
+            setForm(prev => ({ ...prev, tags: mergeTags(prev.tags, additions) }));
         }
+        setNewTagText('');
     };
 
     const removeTag = (index) => {
@@ -682,29 +700,38 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                             </TouchableOpacity>
                         </View>
                     ))}
-
-                    {isAddingTag ? (
-                        <View style={styles.addTagInputContainer}>
-                            <TextInput
-                                style={styles.addTagInput}
-                                value={newTagText}
-                                onChangeText={setNewTagText}
-                                placeholder="Tag name..."
-                                autoFocus
-                                onBlur={() => setIsAddingTag(false)}
-                                onSubmitEditing={addTag}
-                            />
-                            <TouchableOpacity onPress={addTag} style={styles.confirmTagBtn}>
-                                <Icon name="check" size={16} color={Colors.primary} />
-                            </TouchableOpacity>
-                        </View>
-                    ) : (
-                        <TouchableOpacity style={styles.addTagBtn} onPress={() => setIsAddingTag(true)}>
-                            <Icon name="plus" size={14} color={Colors.textLight} />
-                            <Text style={styles.addTagText}>New Tag</Text>
-                        </TouchableOpacity>
-                    )}
+                <View style={styles.addTagInputContainer}>
+                    <TextInput
+                        style={styles.addTagInput}
+                        value={newTagText}
+                        onChangeText={(v) => {
+                            // A comma finishes a tag
+                            if (v.includes(',')) { addTag(v); return; }
+                            setNewTagText(v);
+                        }}
+                        placeholder="Type a tag and tap +"
+                        placeholderTextColor={Colors.textLight}
+                        onFocus={() => setTagFocused(true)}
+                        onBlur={() => setTagFocused(false)}
+                        onSubmitEditing={() => addTag()}
+                        blurOnSubmit={false}
+                        returnKeyType="done"
+                    />
+                    <TouchableOpacity
+                        onPress={() => addTag()}
+                        style={[styles.confirmTagBtn, !newTagText.trim() && { opacity: 0.4 }]}
+                        disabled={!newTagText.trim()}
+                    >
+                        <Icon name="plus" size={18} color={Colors.primary} />
+                    </TouchableOpacity>
                 </View>
+                </View>
+                {tagFocused && (
+                    <SuggestionList
+                        items={matchSuggestions(usedValues.tags, newTagText, { max: 6, exclude: form.tags })}
+                        onPick={(t) => addTag(t)}
+                    />
+                )}
 
                 <AppInput
                     label="Referred By"
@@ -718,31 +745,35 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 <View style={styles.divider} />
                 <Text style={styles.sectionHeading}>Location</Text>
 
-                <AppInput
+                <SuggestInput
+                    options={usedValues.countries}
                     label="Country"
                     value={form.country}
-                    onChangeText={(v) => setForm({ ...form, country: v })}
+                    onChangeText={(v) => setForm(prev => ({ ...prev, country: v }))}
                     placeholder="e.g. India"
                     autoCapitalize="words"
                 />
-                <AppInput
+                <SuggestInput
+                    options={usedValues.states}
                     label="State"
                     value={form.state}
-                    onChangeText={(v) => setForm({ ...form, state: v })}
+                    onChangeText={(v) => setForm(prev => ({ ...prev, state: v }))}
                     placeholder="e.g. Tamil Nadu"
                     autoCapitalize="words"
                 />
-                <AppInput
+                <SuggestInput
+                    options={usedValues.cities}
                     label="City"
                     value={form.city}
-                    onChangeText={(v) => setForm({ ...form, city: v })}
+                    onChangeText={(v) => setForm(prev => ({ ...prev, city: v }))}
                     placeholder="e.g. Chennai"
                     autoCapitalize="words"
                 />
-                <AppInput
+                <SuggestInput
+                    options={usedValues.areas}
                     label="Area"
                     value={form.area}
-                    onChangeText={(v) => setForm({ ...form, area: v })}
+                    onChangeText={(v) => setForm(prev => ({ ...prev, area: v }))}
                     placeholder="e.g. T. Nagar"
                     autoCapitalize="words"
                 />
@@ -1004,9 +1035,9 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         borderWidth: 1,
         borderColor: Colors.border,
-        padding: 12,
-        minHeight: 60,
+        padding: 8,
         alignItems: 'center',
+        marginBottom: 6,
     },
     tagChip: {
         flexDirection: 'row',
@@ -1048,18 +1079,14 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         backgroundColor: Colors.white,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: Colors.primary,
-        paddingHorizontal: 8,
-        margin: 4,
-        flex: 1,
-        minWidth: 120,
+        paddingHorizontal: 6,
+        margin: 2,
+        flexBasis: '100%',
     },
     addTagInput: {
         flex: 1,
-        paddingVertical: 4,
-        fontSize: 13,
+        paddingVertical: 8,
+        fontSize: 15,
         color: Colors.text,
     },
     confirmTagBtn: {

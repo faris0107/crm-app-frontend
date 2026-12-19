@@ -13,6 +13,9 @@ import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactS
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
 import { appAlert } from '../components/AppAlert';
 
+const TIMELINE_PREVIEW = 2;
+const timelineTime = (item) => item.timestamp || item.createdAt || item.created_at;
+
 const PersonDetailScreen = ({ route, navigation }) => {
     const { personId, entityId } = route.params;
     const [person, setPerson] = useState(null);
@@ -22,6 +25,14 @@ const PersonDetailScreen = ({ route, navigation }) => {
     const [offlineSavedAt, setOfflineSavedAt] = useState(null);
     const [savingFollowUp, setSavingFollowUp] = useState(false);
     const [savingOutcome, setSavingOutcome] = useState(null); // 'call_status' | 'message_status'
+    const [timelineOpen, setTimelineOpen] = useState(false);
+    // Newest event at the top
+    const timeline = React.useMemo(
+        () => [...(person?.Timelines || [])].sort(
+            (a, b) => new Date(timelineTime(b)).getTime() - new Date(timelineTime(a)).getTime()
+        ),
+        [person?.Timelines]
+    );
 
     const fetchDetail = async () => {
         try {
@@ -271,6 +282,49 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     </TouchableOpacity>
                 </View>
 
+                {/* Timeline: newest first; the latest few, tap to see all */}
+                <View style={styles.section}>
+                    <TouchableOpacity
+                        style={styles.timelineHeader}
+                        onPress={() => setTimelineOpen(o => !o)}
+                        disabled={timeline.length <= TIMELINE_PREVIEW}
+                        activeOpacity={0.7}
+                    >
+                        <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>Timeline</Text>
+                        {timeline.length > 0 && (
+                            <Text style={styles.timelineCount}>{timeline.length} {timeline.length === 1 ? 'event' : 'events'}</Text>
+                        )}
+                    </TouchableOpacity>
+                    {timeline.length > 0 ? (
+                        <View style={{ marginTop: 12 }}>
+                            {(timelineOpen ? timeline : timeline.slice(0, TIMELINE_PREVIEW)).map((item, index, shown) => (
+                                <View key={item.id} style={styles.timelineItem}>
+                                    <View style={styles.timelineLine}>
+                                        <View style={[styles.timelineDot, index === 0 && styles.timelineDotLatest]} />
+                                        {index !== shown.length - 1 && <View style={styles.line} />}
+                                    </View>
+                                    <View style={styles.timelineContent}>
+                                        <Text style={styles.timelineAction}>{item.action}</Text>
+                                        <Text style={styles.timelineMeta}>
+                                            {formatDate(timelineTime(item))} • By {item.User?.name || 'System'}
+                                        </Text>
+                                    </View>
+                                </View>
+                            ))}
+                            {timeline.length > TIMELINE_PREVIEW && (
+                                <TouchableOpacity style={styles.timelineToggle} onPress={() => setTimelineOpen(o => !o)}>
+                                    <Text style={styles.timelineToggleText}>
+                                        {timelineOpen ? 'Show less' : `View all ${timeline.length} events`}
+                                    </Text>
+                                    <Icon name={timelineOpen ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.primary} />
+                                </TouchableOpacity>
+                            )}
+                        </View>
+                    ) : (
+                        <Text style={[styles.emptyText, { marginTop: 8 }]}>No timeline events recorded</Text>
+                    )}
+                </View>
+
                 {!person?.is_deleted && (
                     <View style={styles.section}>
                         <Text style={styles.sectionTitle}>Follow-up</Text>
@@ -364,27 +418,6 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     </View>
                 </View>
 
-                <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Timeline</Text>
-                    {person?.Timelines?.length > 0 ? (
-                        person.Timelines.map((item, index) => (
-                            <View key={item.id} style={styles.timelineItem}>
-                                <View style={styles.timelineLine}>
-                                    <View style={styles.timelineDot} />
-                                    {index !== person.Timelines.length - 1 && <View style={styles.line} />}
-                                </View>
-                                <View style={styles.timelineContent}>
-                                    <Text style={styles.timelineAction}>{item.action}</Text>
-                                    <Text style={styles.timelineMeta}>
-                                        {formatDate(item.timestamp || item.createdAt || item.created_at)} • By {item.User?.name || 'System'}
-                                    </Text>
-                                </View>
-                            </View>
-                        ))
-                    ) : (
-                        <Text style={styles.emptyText}>No timeline events recorded</Text>
-                    )}
-                </View>
             </ScrollView>
 
             {(!person?.is_deleted && canEdit) && (
@@ -560,6 +593,26 @@ const styles = StyleSheet.create({
         backgroundColor: Colors.primary,
         zIndex: 1,
     },
+    timelineDotLatest: {
+        backgroundColor: Colors.success,
+    },
+    timelineHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    timelineCount: { fontSize: 13, color: Colors.textLight, fontWeight: '600' },
+    timelineToggle: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+        paddingVertical: 10,
+        marginTop: 4,
+        borderRadius: 10,
+        backgroundColor: Colors.primary + '10',
+    },
+    timelineToggleText: { fontSize: 14, fontWeight: '600', color: Colors.primary },
     line: {
         width: 2,
         flex: 1,
