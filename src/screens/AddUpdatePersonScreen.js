@@ -18,7 +18,8 @@ import OutcomePicker from '../components/OutcomePicker';
 import { CALL_STATUSES, MESSAGE_STATUSES } from '../utils/contactStatus';
 import { appAlert } from '../components/AppAlert';
 import SuggestInput, { matchSuggestions, SuggestionList } from '../components/SuggestInput';
-import { countryNames, stateNames, cityNames } from '../utils/locationOptions';
+import { countryNames, stateNames, cityNames, countryNameOf } from '../utils/locationOptions';
+import { checkMobile, splitStoredMobile, mobileExample } from '../utils/phone';
 
 // "a, b" -> ['a', 'b']: tags typed or pasted with commas become separate tags
 const splitTags = (text) => String(text || '').split(',').map(t => t.trim()).filter(Boolean);
@@ -74,7 +75,10 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         message_status: person?.message_status || '',
     });
     const [newTagText, setNewTagText] = useState('');
-    const [mobileRaw, setMobileRaw] = useState('');
+    // The saved number split into its country and national digits (e.g. +971... opens on UAE)
+    const initialPhone = React.useMemo(() => splitStoredMobile(person?.mobile), []);
+    const [mobileRaw, setMobileRaw] = useState(initialPhone.national);
+    const [phoneCountry, setPhoneCountry] = useState({ iso: initialPhone.iso, name: '' });
     const [tagFocused, setTagFocused] = useState(false);
     // Values used on earlier contacts of this company, suggested while typing
     const [usedValues, setUsedValues] = useState({ countries: [], states: [], cities: [], areas: [], tags: [] });
@@ -200,16 +204,13 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
 
     const handleSave = async () => {
 
-        // --- Number Validation ---
-        let mobileToSave = form.mobile;
-        // If user hasn't typed any digits, treat as empty even if a country is selected
-        if (!mobileRaw || mobileRaw.trim() === '') {
-            // If it's an edit and they didn't touch it, mobileRaw is empty but form.mobile has the old value
-            // So we only clear it if they actually interacted or if it's a new record
-            if (!isEdit || (mobileRaw === '' && form.mobile !== person?.mobile)) {
-                mobileToSave = '';
-            }
-        }
+        // --- Mobile: checked against the selected country's mobile number format ---
+        let mobileCheck = checkMobile(mobileRaw, phoneCountry.iso, phoneCountry.name || countryNameOf(phoneCountry.iso));
+        // A number saved earlier (e.g. imported) that was not touched is kept as it is
+        const untouched = isEdit && !!person?.mobile && phoneCountry.iso === initialPhone.iso &&
+            String(mobileRaw).replace(/\D/g, '') === initialPhone.national;
+        if (!mobileCheck.ok && untouched) mobileCheck = { ok: true, e164: person.mobile };
+        const mobileToSave = mobileCheck.ok ? mobileCheck.e164 : '';
 
         const errs = validate({
             name: [rules.required('Full name'), rules.minLength('Full name', 2), rules.maxLength('Full name', 100)],
@@ -222,9 +223,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         if (form.follow_up_date && !isValidDateOnly(form.follow_up_date)) {
             errs.follow_up_date = 'Enter a real date as YYYY-MM-DD (e.g. 2026-12-31), or tap a quick option';
         }
-        if (mobileToSave && mobileToSave.trim() !== '' && !phoneInput.current?.isValidNumber(mobileToSave)) {
-            errs.mobile = 'Enter a valid mobile number for the selected country, or leave it empty';
-        }
+        if (!mobileCheck.ok) errs.mobile = `${mobileCheck.message}, or leave it empty`;
         setErrors(errs);
         if (hasErrors(errs)) {
             scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -243,6 +242,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 const payload = {
                         ...form,
                         mobile: mobileToSave,
+                        country_code: mobileCheck.callingCode || form.country_code,
                         tags: mergeTags(form.tags, splitTags(newTagText)),
                         status_id: form.status_id || null,
                         assigned_to: form.assigned_to || null,
@@ -589,9 +589,13 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 <FieldLabel style={styles.label}>Mobile Number</FieldLabel>
                 <PhoneInput
                     ref={phoneInput}
-                    defaultValue={form.mobile}
-                    defaultCode="IN"
+                    defaultValue={initialPhone.national}
+                    defaultCode={initialPhone.iso}
                     layout="first"
+                    onChangeCountry={(c) => {
+                        setPhoneCountry({ iso: c.cca2, name: typeof c.name === 'string' ? c.name : (c.name?.common || c.cca2) });
+                        clearError(setErrors, 'mobile');
+                    }}
                     onChangeText={(text) => {
                         setMobileRaw(text);
                         clearError(setErrors, 'mobile');
@@ -607,6 +611,11 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     disableArrowIcon={false}
                 />
                 <FieldError message={errors.mobile} />
+                {!errors.mobile && !!mobileExample(phoneCountry.iso) && (
+                    <Text style={styles.mobileHint}>
+                        {mobileExample(phoneCountry.iso).digits}-digit mobile number, e.g. {mobileExample(phoneCountry.iso).sample}
+                    </Text>
+                )}
 
                 <AppInput
                     label="Contact ID"
@@ -1042,6 +1051,7 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         lineHeight: 16,
     },
+    mobileHint: { fontSize: 12, color: Colors.textLight, marginLeft: 4, marginTop: 4 },
     tagsContainer: {
         flexDirection: 'row',
         flexWrap: 'wrap',

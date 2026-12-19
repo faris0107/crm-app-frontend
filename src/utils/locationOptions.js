@@ -31,6 +31,10 @@ const findState = (country, name) => {
         .find(s => norm(s.name) === n || norm(s.isoCode) === n) || null;
 };
 
+/** Country name for an ISO code ('IN' -> 'India') */
+export const countryNameOf = (iso) =>
+    load().Country.getCountryByCode(String(iso || '').toUpperCase())?.name || iso;
+
 export const countryNames = () =>
     cached('countries', () => load().Country.getAllCountries().map(c => c.name));
 

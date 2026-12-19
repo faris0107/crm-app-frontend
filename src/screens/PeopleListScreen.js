@@ -52,14 +52,16 @@ const PeopleListScreen = ({ route, navigation }) => {
         assignment: filterType === 'assigned' || filterType === 'my_followups' ? 'me' : 'all',
         showDeleted: false,
         followUp: filterType === 'followups' || filterType === 'my_followups' ? 'due' : null,
+        country: null,
+        state: null,
         city: null,
         area: null,
         tag: null,
     });
     const [showFilters, setShowFilters] = useState(filterType === 'followups' || filterType === 'my_followups');
     const [statuses, setStatuses] = useState([]);
-    const [filterOptions, setFilterOptions] = useState({ cities: [], areas: [], tags: [] });
-    const [optionPicker, setOptionPicker] = useState(null); // 'city' | 'area' | 'tag'
+    const [filterOptions, setFilterOptions] = useState({ countries: [], states: [], cities: [], areas: [], tags: [] });
+    const [optionPicker, setOptionPicker] = useState(null); // 'country' | 'state' | 'city' | 'area' | 'tag'
     const [optionSearch, setOptionSearch] = useState('');
     const [offlineSavedAt, setOfflineSavedAt] = useState(null);
 
@@ -139,6 +141,8 @@ const PeopleListScreen = ({ route, navigation }) => {
         if (selectedFilters.statusId) params.push(`status_id=${selectedFilters.statusId}`);
         if (selectedFilters.showDeleted) params.push('show_deleted=true');
         if (selectedFilters.followUp) params.push(`follow_up=${selectedFilters.followUp}`);
+        if (selectedFilters.country) params.push(`country=${encodeURIComponent(selectedFilters.country)}`);
+        if (selectedFilters.state) params.push(`state=${encodeURIComponent(selectedFilters.state)}`);
         if (selectedFilters.city) params.push(`city=${encodeURIComponent(selectedFilters.city)}`);
         if (selectedFilters.area) params.push(`area=${encodeURIComponent(selectedFilters.area)}`);
         if (selectedFilters.tag) params.push(`tag=${encodeURIComponent(selectedFilters.tag)}`);
@@ -161,7 +165,7 @@ const PeopleListScreen = ({ route, navigation }) => {
 
     const isDefaultView = () =>
         !debouncedSearch && !parentStaff && !selectedFilters.statusId && !selectedFilters.showDeleted &&
-        !selectedFilters.followUp && !selectedFilters.city && !selectedFilters.area && !selectedFilters.tag &&
+        !selectedFilters.followUp && !selectedFilters.country && !selectedFilters.state && !selectedFilters.city && !selectedFilters.area && !selectedFilters.tag &&
         !selectedFilters.companyId && selectedFilters.assignment === 'all';
 
     const fetchPeople = async (pageNumber = 1, isRefreshing = false) => {
@@ -483,7 +487,23 @@ const PeopleListScreen = ({ route, navigation }) => {
                         />
                     )}
                     <View style={styles.infoContainer}>
-                        <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
+                        <View style={styles.topRow}>
+                            <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
+                            <TouchableOpacity
+                                style={[styles.statusBadge, { backgroundColor: (item.Status?.color || Colors.border) + '20' }]}
+                                onPress={() => (selectionMode ? toggleSelected(item.id) : canQuickEdit(item) && setQuickEdit(item))}
+                                disabled={!selectionMode && !canQuickEdit(item)}
+                                hitSlop={HIT_SLOP}
+                                accessibilityLabel={`Update status of ${item.name}`}
+                            >
+                                <Text style={[styles.statusText, { color: item.Status?.color || Colors.textLight }]} numberOfLines={1}>
+                                    {item.Status?.name || 'No Status'}
+                                </Text>
+                                {!selectionMode && canQuickEdit(item) && (
+                                    <Icon name="chevron-down" size={16} color={item.Status?.color || Colors.textLight} style={{ marginLeft: 4 }} />
+                                )}
+                            </TouchableOpacity>
+                        </View>
                         {!!(item.text_id || item.textId) && (
                             <Text style={styles.textId}>ID: {item.text_id || item.textId}</Text>
                         )}
@@ -524,39 +544,9 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 ))}
                             </View>
                         )}
-                    </View>
-                    <View style={styles.badgeContainer}>
-                        <TouchableOpacity
-                            style={[styles.statusBadge, { backgroundColor: (item.Status?.color || Colors.border) + '20' }]}
-                            onPress={() => (selectionMode ? toggleSelected(item.id) : canQuickEdit(item) && setQuickEdit(item))}
-                            disabled={!selectionMode && !canQuickEdit(item)}
-                            hitSlop={HIT_SLOP}
-                        >
-                            <Text style={[styles.statusText, { color: item.Status?.color || Colors.textLight }]}>
-                                {item.Status?.name || 'No Status'}
-                            </Text>
-                            {!selectionMode && canQuickEdit(item) && (
-                                <Icon name="chevron-down" size={12} color={item.Status?.color || Colors.textLight} style={{ marginLeft: 2 }} />
-                            )}
-                        </TouchableOpacity>
-                        {!isAssigned && (
-                            <View style={[styles.unassignedBadge]}>
-                                <Text style={styles.unassignedText}>OPEN</Text>
-                            </View>
-                        )}
-                        {!selectionMode && (
-                            <View style={styles.cardActions}>
-                                {canQuickEdit(item) && (
-                                    <TouchableOpacity
-                                        style={styles.quickBtn}
-                                        onPress={() => setQuickEdit(item)}
-                                        hitSlop={HIT_SLOP}
-                                        accessibilityLabel={`Update status of ${item.name}`}
-                                    >
-                                        <Icon name="edit-3" size={15} color={Colors.primary} />
-                                    </TouchableOpacity>
-                                )}
-                                {!!item.mobile && (
+                        {!selectionMode && (!!item.mobile || !isAssigned) && (
+                            <View style={styles.bottomRow}>
+                                {!!item.mobile ? (
                                     <TouchableOpacity
                                         style={styles.callBtn}
                                         onPress={() => callContact(item)}
@@ -564,7 +554,13 @@ const PeopleListScreen = ({ route, navigation }) => {
                                         accessibilityLabel={`Call ${item.name}`}
                                     >
                                         <Icon name="phone" size={16} color={Colors.success} />
+                                        <Text style={styles.callBtnText}>Call</Text>
                                     </TouchableOpacity>
+                                ) : <View />}
+                                {!isAssigned && (
+                                    <View style={styles.unassignedBadge}>
+                                        <Text style={styles.unassignedText}>OPEN</Text>
+                                    </View>
                                 )}
                             </View>
                         )}
@@ -585,10 +581,12 @@ const PeopleListScreen = ({ route, navigation }) => {
         </TouchableOpacity>
     );
 
-    const activeFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.city, selectedFilters.area, selectedFilters.tag]
+    const activeFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.country, selectedFilters.state, selectedFilters.city, selectedFilters.area, selectedFilters.tag]
         .filter(Boolean).length + (selectedFilters.assignment !== 'all' ? 1 : 0);
 
-    const optionList = optionPicker === 'city' ? filterOptions.cities
+    const optionList = optionPicker === 'country' ? (filterOptions.countries || [])
+        : optionPicker === 'state' ? (filterOptions.states || [])
+        : optionPicker === 'city' ? filterOptions.cities
         : optionPicker === 'area' ? filterOptions.areas
             : optionPicker === 'tag' ? filterOptions.tags : [];
     const visibleOptions = optionList.filter(o => String(o).toLowerCase().includes(optionSearch.toLowerCase()));
@@ -755,10 +753,12 @@ const PeopleListScreen = ({ route, navigation }) => {
                         ))}
                     </ScrollView>
 
-                    {/* City / Area / Tag pickers */}
+                    {/* Country / State / City / Area / Tag pickers */}
                     {!isGlobalSuper || selectedFilters.companyId ? (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
                             {[
+                                { key: 'country', label: 'Country', icon: 'globe' },
+                                { key: 'state', label: 'State', icon: 'flag' },
                                 { key: 'city', label: 'City', icon: 'map-pin' },
                                 { key: 'area', label: 'Area', icon: 'map' },
                                 { key: 'tag', label: 'Tag', icon: 'tag' },
@@ -781,7 +781,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 );
                             })}
                             {activeFilterCount > 0 && chip('Clear all', false, () => setSelectedFilters(prev => ({
-                                ...prev, statusId: null, followUp: null, city: null, area: null, tag: null, assignment: 'all'
+                                ...prev, statusId: null, followUp: null, country: null, state: null, city: null, area: null, tag: null, assignment: 'all'
                             })))}
                         </ScrollView>
                     ) : null}
@@ -789,9 +789,9 @@ const PeopleListScreen = ({ route, navigation }) => {
                     {/* Hierarchy Filters (Only for Global Admins) */}
                     {!parentStaff && isGlobalSuper && (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                            {chip('All Companies', !selectedFilters.companyId, () => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null, city: null, area: null, tag: null })))}
+                            {chip('All Companies', !selectedFilters.companyId, () => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null })))}
                             {companies.map(c => chip(c.name, selectedFilters.companyId === c.id,
-                                () => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null, city: null, area: null, tag: null })), c.id))}
+                                () => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null })), c.id))}
                         </ScrollView>
                     )}
 
@@ -925,7 +925,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                     <View style={[styles.excelModalContent, { maxHeight: '75%' }]}>
                         <View style={styles.modalHeader}>
                             <Text style={styles.modalTitle}>
-                                {optionPicker === 'city' ? 'Filter by City' : optionPicker === 'area' ? 'Filter by Area' : 'Filter by Tag'}
+                                {{ country: 'Filter by Country', state: 'Filter by State', city: 'Filter by City', area: 'Filter by Area' }[optionPicker] || 'Filter by Tag'}
                             </Text>
                             <TouchableOpacity onPress={() => setOptionPicker(null)}>
                                 <Icon name="x" size={24} color={Colors.text} />
@@ -1261,11 +1261,25 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     name: {
+        flex: 1,
         fontSize: 18,
         fontWeight: '700',
         color: Colors.text,
+        marginRight: 10,
+    },
+    topRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
         marginBottom: 4,
     },
+    bottomRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: 12,
+    },
+    callBtnText: { fontSize: 14, fontWeight: '700', color: Colors.success, marginLeft: 6 },
     textId: {
         fontSize: 14,
         color: Colors.textLight,
@@ -1274,9 +1288,10 @@ const styles = StyleSheet.create({
     statusBadge: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 8,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
+        borderRadius: 10,
+        maxWidth: '55%',
     },
     outcomeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
     outcomeChip: {
@@ -1321,8 +1336,9 @@ const styles = StyleSheet.create({
     },
     quickDoneText: { color: Colors.white, fontWeight: '700', fontSize: 15 },
     statusText: {
-        fontSize: 12,
+        fontSize: 15,
         fontWeight: '700',
+        flexShrink: 1,
     },
     assigneeText: {
         fontSize: 12,
@@ -1352,7 +1368,6 @@ const styles = StyleSheet.create({
         paddingHorizontal: 8,
         paddingVertical: 2,
         borderRadius: 4,
-        marginTop: 4,
         borderWidth: 1,
         borderColor: Colors.danger + '30',
     },
@@ -1362,13 +1377,12 @@ const styles = StyleSheet.create({
         color: Colors.danger,
     },
     callBtn: {
-        marginTop: 10,
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        backgroundColor: Colors.success + '15',
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        borderRadius: 20,
+        backgroundColor: Colors.success + '15',
     },
     globalFilters: {
         backgroundColor: Colors.white,
