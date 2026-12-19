@@ -30,7 +30,7 @@ const OfflineBanner = () => {
     return (
         <Animated.View style={[styles.container, { transform: [{ translateY: animation }] }]}>
             <View style={styles.banner}>
-                <Text style={styles.text}>No Internet Connection</Text>
+                <Text style={styles.text}>No internet · changes are saved on this phone</Text>
             </View>
         </Animated.View>
     );

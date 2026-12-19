@@ -13,8 +13,18 @@ export const saveSession = async ({ accessToken, refreshToken, user, companies }
     await AsyncStorage.setItem('user', JSON.stringify(user));
     await AsyncStorage.setItem('companies', JSON.stringify(companies || []));
 
-    // A super admin's "view as company" context belongs to the previous session
+    // A super admin's "view as company" context belongs to the previous session...
     await AsyncStorage.multiRemove(['activeCompanyId', 'activeCompanyName']);
+    // ...unless the session only expired: the same super admin signing back in
+    // returns to the company they were viewing
+    try {
+        const resume = JSON.parse(await AsyncStorage.getItem('resumeCompany') || 'null');
+        await AsyncStorage.removeItem('resumeCompany');
+        if (resume && user && !user.entity_id && resume.userId === user.id && resume.companyId) {
+            await AsyncStorage.setItem('activeCompanyId', String(resume.companyId));
+            if (resume.companyName) await AsyncStorage.setItem('activeCompanyName', resume.companyName);
+        }
+    } catch (e) { /* nothing to resume */ }
 };
 
 /** Companies the signed-in person belongs to (cached from the last login/switch) */

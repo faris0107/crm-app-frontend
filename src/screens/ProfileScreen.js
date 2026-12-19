@@ -6,6 +6,8 @@ import * as Keychain from 'react-native-keychain';
 import AppConfirmModal from '../components/AppConfirmModal';
 import CompanyPickerModal from '../components/CompanyPickerModal';
 import { fetchMyCompanies, switchCompany } from '../api/session';
+import { getOutbox, subscribeOutbox } from '../utils/outbox';
+import { LANGUAGES, getLanguage, setLanguage } from '../i18n';
 import { downloadApiFile, shareFile } from '../api/download';
 import { appAlert } from '../components/AppAlert';
 
@@ -41,6 +43,25 @@ const ProfileScreen = ({ navigation }) => {
         }
     };
 
+    // English / Tamil: redraw every screen in the new language, staying on Profile
+    const [language, setLanguageState] = useState(getLanguage());
+    const changeLanguage = async (code) => {
+        if (code === language) return;
+        await setLanguage(code);
+        setLanguageState(code);
+        navigation.reset({ index: 1, routes: [{ name: 'Dashboard' }, { name: 'Profile' }] });
+    };
+
+    // Offline contact changes not synced yet
+    const [outboxCount, setOutboxCount] = useState(0);
+    useEffect(() => {
+        const refresh = async () => setOutboxCount((await getOutbox()).length);
+        refresh();
+        const unsubscribe = subscribeOutbox(refresh);
+        const unfocus = navigation.addListener('focus', refresh);
+        return () => { unsubscribe(); unfocus(); };
+    }, [navigation]);
+
     useEffect(() => {
         (async () => {
             const data = await AsyncStorage.getItem('user');
@@ -72,10 +93,14 @@ const ProfileScreen = ({ navigation }) => {
     };
 
     const handleLogout = async () => {
+        // Changes saved offline and not yet sent would be lost on sign-out
+        const waiting = (await getOutbox()).length;
         setModalConfig({
             visible: true,
             title: 'Logout',
-            message: 'Are you sure you want to sign out?',
+            message: waiting
+                ? `${waiting} contact change${waiting === 1 ? ' is' : 's are'} saved on this phone and not synced yet. Signing out deletes ${waiting === 1 ? 'it' : 'them'}. Connect to the internet and sync first.\n\nSign out anyway?`
+                : 'Are you sure you want to sign out?',
             confirmText: 'Logout',
             type: 'danger',
             onCancel: () => setModalConfig(prev => ({ ...prev, visible: false })),
@@ -85,7 +110,10 @@ const ProfileScreen = ({ navigation }) => {
                 await Keychain.resetGenericPassword({ service: 'accessToken' });
                 await Keychain.resetGenericPassword({ service: 'refreshToken' });
                 // Clear non-sensitive storage
+                // The app language is a phone setting: keep it
+                const language = await AsyncStorage.getItem('appLanguage');
                 await AsyncStorage.clear();
+                if (language) await AsyncStorage.setItem('appLanguage', language);
                 navigation.replace('Login');
             }
         });
@@ -119,6 +147,30 @@ const ProfileScreen = ({ navigation }) => {
                         onPress={() => setShowCompanyPicker(true)}
                     >
                         <Text style={styles.actionBtnText}>Switch Company ({companies.length})</Text>
+                    </TouchableOpacity>
+                )}
+
+                <View style={styles.languageRow}>
+                    <Text style={styles.languageLabel}>Language</Text>
+                    <View style={styles.languageOptions}>
+                        {LANGUAGES.map(l => (
+                            <TouchableOpacity
+                                key={l.code}
+                                style={[styles.languageChip, language === l.code && styles.languageChipActive]}
+                                onPress={() => changeLanguage(l.code)}
+                            >
+                                <Text style={[styles.languageChipText, language === l.code && styles.languageChipTextActive]}>{l.label}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                </View>
+
+                {outboxCount > 0 && (
+                    <TouchableOpacity
+                        style={[styles.actionBtn, { borderColor: Colors.warning }]}
+                        onPress={() => navigation.navigate('SyncQueue')}
+                    >
+                        <Text style={[styles.actionBtnText, { color: Colors.warning }]}>Offline changes ({outboxCount})</Text>
                     </TouchableOpacity>
                 )}
 
@@ -205,6 +257,30 @@ const ProfileScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
+    languageRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: Colors.white,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: Colors.border,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        marginBottom: 12,
+    },
+    languageLabel: { fontSize: 16, fontWeight: '600', color: Colors.text },
+    languageOptions: { flexDirection: 'row', gap: 8 },
+    languageChip: {
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: Colors.border,
+    },
+    languageChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+    languageChipText: { fontSize: 14, fontWeight: '600', color: Colors.text },
+    languageChipTextActive: { color: Colors.white },
     container: {
         flex: 1,
         backgroundColor: Colors.background,

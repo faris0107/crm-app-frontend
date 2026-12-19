@@ -20,6 +20,26 @@ import { appAlert } from '../components/AppAlert';
 import SuggestInput, { matchSuggestions, SuggestionList } from '../components/SuggestInput';
 import { countryNames, stateNames, cityNames, countryNameOf } from '../utils/locationOptions';
 import { checkMobile, splitStoredMobile, mobileExample } from '../utils/phone';
+import { saveOffline, loadOffline, isOfflineError } from '../utils/offlineCache';
+import { queueCreate, queueUpdate, isLocalId } from '../utils/outbox';
+
+// Loads form data from the server and keeps a copy, so the form also works offline
+const withOfflineCopy = async (key, request) => {
+    try {
+        const res = await request();
+        saveOffline(key, res.data);
+        return res.data;
+    } catch (error) {
+        if (isOfflineError(error)) {
+            const cached = await loadOffline(key);
+            if (cached) return cached.data;
+        }
+        throw error;
+    }
+};
+
+const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) ||
+    (a == null && b === '') || (a === '' && b == null);
 
 // "a, b" -> ['a', 'b']: tags typed or pasted with commas become separate tags
 const splitTags = (text) => String(text || '').split(',').map(t => t.trim()).filter(Boolean);
@@ -153,14 +173,17 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
             }
 
             const contextId = person?.entity_id || effectiveEntityId;
-            apiClient.get('/people/filter-options', contextId ? { headers: { 'X-Company-Context': contextId } } : {})
-                .then(res => setUsedValues(prev => ({ ...prev, ...res.data })))
+            withOfflineCopy('form:used-values', () =>
+                apiClient.get('/people/filter-options', contextId ? { headers: { 'X-Company-Context': contextId } } : {}))
+                .then(data => setUsedValues(prev => ({ ...prev, ...data })))
                 .catch(() => {});
 
-            const [sRes, uRes] = await Promise.all([
-                apiClient.get('/statuses'),
-                apiClient.get(`/users?entity_id=${effectiveEntityId || ''}`)
+            const [statusList, userList] = await Promise.all([
+                withOfflineCopy('form:statuses', () => apiClient.get('/statuses')),
+                withOfflineCopy('form:users', () => apiClient.get(`/users?entity_id=${effectiveEntityId || ''}`)),
             ]);
+            const sRes = { data: statusList || [] };
+            const uRes = { data: userList || [] };
             setStatuses(sRes.data);
 
             // New contacts default to the first status in the list
@@ -265,13 +288,56 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
 
     // Saves the contact. Duplicates come back as 409 with a code:
     // same name -> ask to save anyway; same mobile/ID -> offer to open the existing contact
+    // Names shown for a contact saved offline, until the server's copy is back
+    const displayFor = (payload) => {
+        const s = statuses.find(st => st.id === payload.status_id);
+        const a = allUsers.find(u => u.id === payload.assigned_to);
+        return { Status: s ? { name: s.name, color: s.color } : null, Assignee: a ? { name: a.name } : null };
+    };
+
+    /** No internet: keep the change on the phone and send it later */
+    const saveForLater = async (payload) => {
+        if (isEdit) {
+            const changes = Object.fromEntries(
+                Object.entries(payload).filter(([k, v]) => !sameValue(v, person?.[k]) && k !== 'allow_duplicate_name')
+            );
+            await queueUpdate(person.id, changes, displayFor({ ...person, ...payload }));
+        } else {
+            await queueCreate(payload, displayFor(payload));
+        }
+        setModalConfig({
+            visible: true,
+            title: 'Saved on this phone',
+            message: 'You are offline. The contact is saved on this phone and will sync automatically when you are back online.',
+            confirmText: 'OK',
+            type: 'success',
+            onConfirm: () => {
+                setModalConfig(prev => ({ ...prev, visible: false }));
+                navigation.goBack();
+            }
+        });
+    };
+
     const submit = async (payload) => {
                 setLoading(true);
                 try {
-                    if (isEdit) {
-                        await apiClient.put(`/people/${person.id}`, payload);
-                    } else {
-                        await apiClient.post('/people', payload);
+                    // A contact that is itself still waiting to sync can only be changed on the phone
+                    if (isEdit && isLocalId(person?.id)) {
+                        await saveForLater(payload);
+                        return;
+                    }
+                    try {
+                        if (isEdit) {
+                            await apiClient.put(`/people/${person.id}`, payload);
+                        } else {
+                            await apiClient.post('/people', payload);
+                        }
+                    } catch (error) {
+                        if (isOfflineError(error)) {
+                            await saveForLater(payload);
+                            return;
+                        }
+                        throw error;
                     }
 
                     setModalConfig({

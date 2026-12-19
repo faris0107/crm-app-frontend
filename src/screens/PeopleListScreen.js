@@ -12,6 +12,15 @@ import { downloadApiFile, shareFile, XLSX_MIME } from '../api/download';
 import { callContact } from '../utils/contactActions';
 import { todayLocal, followUpInfo, FOLLOW_UP_COLORS } from '../utils/dates';
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
+import { getOutbox, queueUpdate, applyOutbox, subscribeOutbox, isLocalId } from '../utils/outbox';
+
+// Adds changes saved offline to a page of contacts (new ones only on the first page)
+const withOutbox = async (people, firstPage) => {
+    const outbox = await getOutbox();
+    if (!outbox.length) return people;
+    const merged = applyOutbox(people, outbox);
+    return firstPage ? merged : merged.filter(p => !isLocalId(p.id));
+};
 import { appAlert } from '../components/AppAlert';
 import OutcomePicker from '../components/OutcomePicker';
 import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactStatus';
@@ -99,7 +108,7 @@ const PeopleListScreen = ({ route, navigation }) => {
     const [quickEdit, setQuickEdit] = useState(null);   // the contact being updated
     const [quickSaving, setQuickSaving] = useState(null); // field being saved
     // L2 may only change contacts assigned to them (the server checks this too)
-    const canQuickEdit = (item) => !selectedFilters.showDeleted && !offlineSavedAt &&
+    const canQuickEdit = (item) => !selectedFilters.showDeleted &&
         (currentUser?.role !== 'L2' || String(item.assigned_to) === String(currentUser?.id));
 
     const saveQuick = async (field, value) => {
@@ -107,21 +116,32 @@ const PeopleListScreen = ({ route, navigation }) => {
         if (!item) return;
         setQuickSaving(field);
         try {
-            await apiClient.put(`/people/${item.id}`, { [field]: value || null }, {
-                headers: item.entity_id ? { 'X-Company-Context': item.entity_id } : {}
-            });
+            let savedOffline = isLocalId(item.id);
+            if (!savedOffline) {
+                try {
+                    await apiClient.put(`/people/${item.id}`, { [field]: value || null }, {
+                        headers: item.entity_id ? { 'X-Company-Context': item.entity_id } : {}
+                    });
+                } catch (error) {
+                    if (!isOfflineError(error)) throw error;
+                    savedOffline = true;
+                }
+            }
             const patch = { [field]: value || null };
             if (field === 'status_id') {
                 const s = statuses.find(st => st.id === value);
                 patch.Status = s ? { name: s.name, color: s.color } : null;
             }
+            if (savedOffline) {
+                // No internet: kept on this phone and sent later
+                await queueUpdate(item.id, { [field]: value || null }, patch.Status !== undefined ? { Status: patch.Status } : {});
+                patch._pending = true;
+            }
             const updated = { ...item, ...patch };
             setQuickEdit(updated);
             setPeople(prev => prev.map(p => (p.id === item.id ? { ...p, ...patch } : p)));
         } catch (error) {
-            appAlert('Could not update', isOfflineError(error)
-                ? 'You are offline. Connect to the internet and try again.'
-                : (error.response?.data?.message || 'Please try again.'));
+            appAlert('Could not update', error.response?.data?.message || 'Please try again.');
         } finally {
             setQuickSaving(null);
         }
@@ -133,6 +153,10 @@ const PeopleListScreen = ({ route, navigation }) => {
     }, [search]);
 
     useEffect(() => () => clearInterval(pollTimer.current), []);
+
+    // After offline changes sync (or are saved), show the latest
+    const fetchRef = useRef(null);
+    useEffect(() => subscribeOutbox(() => fetchRef.current && fetchRef.current(1, true)), []);
 
     // Query string for the current filters; shared by the list and the Excel export
     const buildQuery = (userData, cleanActiveComp) => {
@@ -193,7 +217,8 @@ const PeopleListScreen = ({ route, navigation }) => {
                 const rawData = response.data.people || [];
                 const pagination = response.data.pagination || { hasMore: false };
 
-                setPeople(prev => (pageNumber === 1 ? rawData : [...prev, ...rawData]));
+                const shown = await withOutbox(rawData, pageNumber === 1);
+                setPeople(prev => (pageNumber === 1 ? shown : [...prev, ...shown]));
                 setTotal(pagination.total ?? null);
                 setHasMore(pagination.hasMore);
                 setPage(pageNumber);
@@ -206,7 +231,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                 if (pageNumber === 1 && isOfflineError(error)) {
                     const cached = await loadOffline(OFFLINE_KEY);
                     if (cached) {
-                        setPeople(cached.data.people || []);
+                        setPeople(await withOutbox(cached.data.people || [], true));
                         setTotal(cached.data.total ?? null);
                         setOfflineSavedAt(cached.savedAt);
                     }
@@ -220,6 +245,8 @@ const PeopleListScreen = ({ route, navigation }) => {
             setLoadingMore(false);
         }
     };
+
+    fetchRef.current = fetchPeople;
 
     useEffect(() => {
         const unsubscribe = navigation.addListener('focus', () => {
@@ -506,6 +533,14 @@ const PeopleListScreen = ({ route, navigation }) => {
                         </View>
                         {!!(item.text_id || item.textId) && (
                             <Text style={styles.textId}>ID: {item.text_id || item.textId}</Text>
+                        )}
+                        {item._pending && (
+                            <View style={[styles.syncBadge, item._failed && styles.syncBadgeFailed]}>
+                                <Icon name={item._failed ? 'alert-triangle' : 'clock'} size={11} color={item._failed ? Colors.danger : Colors.warning} />
+                                <Text style={[styles.syncBadgeText, { color: item._failed ? Colors.danger : Colors.warning }]}>
+                                    {item._failed ? 'Not synced, needs attention' : 'Waiting to sync'}
+                                </Text>
+                            </View>
                         )}
                         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
                             <Icon name="user" size={12} color={isAssigned ? Colors.primary : Colors.danger} />
@@ -1267,6 +1302,19 @@ const styles = StyleSheet.create({
         color: Colors.text,
         marginRight: 10,
     },
+    syncBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 4,
+        backgroundColor: Colors.warning + '18',
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 6,
+        marginTop: 4,
+    },
+    syncBadgeFailed: { backgroundColor: Colors.danger + '15' },
+    syncBadgeText: { fontSize: 11, fontWeight: '700' },
     topRow: {
         flexDirection: 'row',
         alignItems: 'flex-start',

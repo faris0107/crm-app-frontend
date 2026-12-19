@@ -8,6 +8,7 @@ import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-si
 import AppConfirmModal from '../components/AppConfirmModal';
 import CompanyPickerModal from '../components/CompanyPickerModal';
 import { saveSession } from '../api/session';
+import LanguageToggle from '../components/LanguageToggle';
 import { rules, validate, hasErrors, clearError } from '../utils/validation';
 
 // Replace with your Web Client ID from Google Cloud Console
@@ -129,6 +130,7 @@ const LoginScreen = ({ navigation }) => {
             style={styles.container}
         >
             <ScrollView contentContainerStyle={styles.scrollContent}>
+                <LanguageToggle style={{ marginBottom: 16 }} />
                 <View style={styles.header}>
                     <Text style={styles.title}>Welcome back</Text>
                     <Text style={styles.subtitle}>Sign in to continue</Text>

@@ -8,6 +8,8 @@ import PersonDetailScreen from './src/screens/PersonDetailScreen';
 import AddUpdatePersonScreen from './src/screens/AddUpdatePersonScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import OfflineBanner from './src/components/OfflineBanner';
+import SyncManager from './src/components/SyncManager';
+import SyncQueueScreen from './src/screens/SyncQueueScreen';
 import ErrorScreen from './src/screens/ErrorScreen';
 import CompanyListScreen from './src/screens/CompanyListScreen';
 import AddCompanyScreen from './src/screens/AddCompanyScreen';
@@ -35,13 +37,20 @@ import { Colors } from './src/theme/Colors';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
+import { installTranslations, loadLanguage, useLanguage } from './src/i18n';
+
+// Tamil / English: translate texts as they are shown (see src/i18n)
+installTranslations();
 
 const App = () => {
     const [initialRoute, setInitialRoute] = React.useState(null);
+    // Re-render app-wide parts (banner, messages) when the language changes
+    useLanguage();
 
     React.useEffect(() => {
         const checkAuth = async () => {
             try {
+                await loadLanguage();
                 // Check Secure Storage for token
                 const credentials = await Keychain.getGenericPassword({ service: 'accessToken' });
                 const token = credentials ? credentials.password : null;
@@ -72,6 +81,7 @@ const App = () => {
         >
             <OfflineBanner />
             <AppAlertHost />
+            <SyncManager />
             <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false }}>
                 <Stack.Screen name="Login" component={LoginScreen} />
                 <Stack.Screen name="Dashboard" component={DashboardScreen} />
@@ -93,6 +103,7 @@ const App = () => {
                 <Stack.Screen name="UserDetail" component={UserDetailScreen} />
                 <Stack.Screen name="RestoreUser" component={RestoreUserScreen} />
                 <Stack.Screen name="TeamPerformance" component={TeamPerformanceScreen} />
+                <Stack.Screen name="SyncQueue" component={SyncQueueScreen} />
             </Stack.Navigator>
         </NavigationContainer>
         </SafeAreaView>

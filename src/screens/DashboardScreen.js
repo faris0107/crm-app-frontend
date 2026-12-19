@@ -92,13 +92,14 @@ const DashboardScreen = ({ navigation }) => {
                 const recent = peopleRes.data?.people || [];
                 const allUsersList = usersRes.data || [];
 
+                // Team = active members: an L1's own L2s; for admins and a super admin
+                // viewing the company, everyone in the company (except themselves)
+                const activeUsers = allUsersList.filter(u => u.active !== false && !u.is_deleted);
                 let filteredTeam = [];
                 if (userData.role === 'L1') {
-                    // L1 Managers: L2s under them
-                    filteredTeam = allUsersList.filter(u => u.parent_id === userData.id);
-                } else if (userData.role === 'ADMIN') {
-                    // Admin: L1s under them
-                    filteredTeam = allUsersList.filter(u => u.parent_id === userData.id);
+                    filteredTeam = activeUsers.filter(u => u.parent_id === userData.id);
+                } else if (userData.role !== 'L2') {
+                    filteredTeam = activeUsers.filter(u => u.id !== userData.id);
                 }
 
                 const companyStats = {

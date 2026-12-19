@@ -11,6 +11,7 @@ import { followUpInfo, formatDateOnly, addDaysLocal, FOLLOW_UP_COLORS, FOLLOW_UP
 import OutcomePicker from '../components/OutcomePicker';
 import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactStatus';
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
+import { getOutbox, queueUpdate, personWithOutbox, isLocalId, discardOutboxItem } from '../utils/outbox';
 import { appAlert } from '../components/AppAlert';
 
 const TIMELINE_PREVIEW = 2;
@@ -41,7 +42,17 @@ const PersonDetailScreen = ({ route, navigation }) => {
                 setCurrentUser(JSON.parse(userDataString));
             }
 
-            console.log(`Fetching detail for ${personId} with entity ${entityId}`);
+            // Not on the server yet: show the copy saved on this phone
+            if (isLocalId(personId)) {
+                const local = personWithOutbox(null, personId, await getOutbox());
+                if (local) {
+                    setPerson(local);
+                    return;
+                }
+                // Synced meanwhile: its new id is unknown here, go back to the list
+                navigation.goBack();
+                return;
+            }
             let url = `/people/${personId}?_t=${Date.now()}`;
             // If superadmin, they might want to see deleted contact (e.g. for restore)
             if (!userDataString || !JSON.parse(userDataString).entity_id) {
@@ -51,14 +62,14 @@ const PersonDetailScreen = ({ route, navigation }) => {
             const response = await apiClient.get(url, {
                 headers: entityId ? { 'X-Company-Context': entityId } : {}
             });
-            setPerson(response.data);
+            setPerson(personWithOutbox(response.data, personId, await getOutbox()));
             setOfflineSavedAt(null);
             saveOffline(`person:${personId}`, response.data);
         } catch (error) {
             if (isOfflineError(error)) {
                 const cached = await loadOffline(`person:${personId}`);
                 if (cached) {
-                    setPerson(cached.data);
+                    setPerson(personWithOutbox(cached.data, personId, await getOutbox()));
                     setOfflineSavedAt(cached.savedAt);
                     return;
                 }
@@ -83,18 +94,30 @@ const PersonDetailScreen = ({ route, navigation }) => {
         return unsubscribe;
     }, [navigation, personId]);
 
+    // Saves fields now, or on this phone when offline (sent when back online)
+    const saveField = async (changes) => {
+        if (!isLocalId(personId)) {
+            try {
+                await apiClient.put(`/people/${personId}`, changes, {
+                    headers: entityId ? { 'X-Company-Context': entityId } : {}
+                });
+                await fetchDetail();
+                return;
+            } catch (error) {
+                if (!isOfflineError(error)) throw error;
+            }
+        }
+        await queueUpdate(personId, changes);
+        await fetchDetail();
+    };
+
     // Sets (or clears, with null) the follow-up date straight from this screen
     const setFollowUp = async (date) => {
         setSavingFollowUp(true);
         try {
-            await apiClient.put(`/people/${personId}`, { follow_up_date: date }, {
-                headers: entityId ? { 'X-Company-Context': entityId } : {}
-            });
-            await fetchDetail();
+            await saveField({ follow_up_date: date });
         } catch (error) {
-            appAlert('Error', isOfflineError(error)
-                ? 'You are offline. Connect to the internet to change the follow-up.'
-                : (error.response?.data?.message || 'Could not update the follow-up'));
+            appAlert('Error', error.response?.data?.message || 'Could not update the follow-up');
         } finally {
             setSavingFollowUp(false);
         }
@@ -104,14 +127,9 @@ const PersonDetailScreen = ({ route, navigation }) => {
     const setOutcome = async (field, value) => {
         setSavingOutcome(field);
         try {
-            await apiClient.put(`/people/${personId}`, { [field]: value || null }, {
-                headers: entityId ? { 'X-Company-Context': entityId } : {}
-            });
-            await fetchDetail();
+            await saveField({ [field]: value || null });
         } catch (error) {
-            appAlert('Error', isOfflineError(error)
-                ? 'You are offline. Connect to the internet to update the status.'
-                : (error.response?.data?.message || 'Could not update the status'));
+            appAlert('Error', error.response?.data?.message || 'Could not update the status');
         } finally {
             setSavingOutcome(null);
         }
@@ -146,6 +164,23 @@ const PersonDetailScreen = ({ route, navigation }) => {
     };
 
     const handleDelete = async () => {
+        // Only on this phone so far: just drop it
+        if (isLocalId(personId)) {
+            setModalConfig({
+                visible: true,
+                title: 'Discard Contact',
+                message: 'This contact was saved offline and is not synced yet. Discard it?',
+                confirmText: 'Discard',
+                type: 'danger',
+                onCancel: () => setModalConfig(prev => ({ ...prev, visible: false })),
+                onConfirm: async () => {
+                    setModalConfig(prev => ({ ...prev, visible: false }));
+                    await discardOutboxItem(personId);
+                    navigation.goBack();
+                }
+            });
+            return;
+        }
         setModalConfig({
             visible: true,
             title: 'Delete Contact',
@@ -259,6 +294,17 @@ const PersonDetailScreen = ({ route, navigation }) => {
                         </Text>
                     </View>
                 </View>
+
+                {person?._pending && (
+                    <View style={[styles.offlineNote, person._failed && { backgroundColor: Colors.danger + '15' }]}>
+                        <Icon name={person._failed ? 'alert-triangle' : 'clock'} size={14} color={person._failed ? Colors.danger : Colors.warning} />
+                        <Text style={[styles.offlineNoteText, person._failed && { color: Colors.danger }]}>
+                            {person._failed
+                                ? `Not synced: ${person._error || 'the server did not accept this change'}. See Profile > Sync.`
+                                : 'Changes saved on this phone, waiting to sync'}
+                        </Text>
+                    </View>
+                )}
 
                 {offlineSavedAt && (
                     <View style={styles.offlineNote}>

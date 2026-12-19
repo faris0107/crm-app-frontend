@@ -41,6 +41,67 @@ apiClient.interceptors.request.use(async (config) => {
   return config;
 });
 
+// One token refresh at a time: when several requests expire together, they all wait
+// for the same refresh. (The server accepts each refresh token once, so parallel
+// refreshes would fail and sign the person out.)
+let refreshInFlight = null;
+const refreshTokens = () => {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const credentials = await Keychain.getGenericPassword({ service: 'refreshToken' });
+      const refreshToken = credentials ? credentials.password : null;
+      if (!refreshToken) {
+        const e = new Error('No refresh token');
+        e.rejected = true;
+        throw e;
+      }
+      try {
+        const res = await axios.post(`${API_BASE_URL}/auth/refresh-token`, { refreshToken }, { timeout: 60000 });
+        const { accessToken, refreshToken: newRefreshToken } = res.data || {};
+        if (!accessToken) {
+          const e = new Error('No access token returned');
+          e.rejected = true;
+          throw e;
+        }
+        await Keychain.setGenericPassword('session', accessToken, { service: 'accessToken' });
+        await Keychain.setGenericPassword('session', newRefreshToken, { service: 'refreshToken' });
+        return accessToken;
+      } catch (err) {
+        // Only a real answer from the server means the session is over;
+        // a timeout or no connection (e.g. the server waking up) does not
+        if (err.response && err.response.status < 500) err.rejected = true;
+        throw err;
+      }
+    })().finally(() => { refreshInFlight = null; });
+  }
+  return refreshInFlight;
+};
+
+/**
+ * Signs out after the server refused the session. A super admin's open company is
+ * remembered, so signing in again as the same person returns to it.
+ */
+const endSession = async () => {
+  try {
+    const [[, companyId], [, companyName], [, userJson]] =
+      await AsyncStorage.multiGet(['activeCompanyId', 'activeCompanyName', 'user']);
+    const userId = userJson ? JSON.parse(userJson)?.id : null;
+    // Changes made offline are kept: they are sent after signing in again
+    const [[, outbox], [, language]] = await AsyncStorage.multiGet(['outbox:v1', 'appLanguage']);
+    await AsyncStorage.clear();
+    if (outbox) await AsyncStorage.setItem('outbox:v1', outbox);
+    if (language) await AsyncStorage.setItem('appLanguage', language);
+    if (companyId && userId) {
+      await AsyncStorage.setItem('resumeCompany', JSON.stringify({ userId, companyId, companyName }));
+    }
+  } catch (e) {
+    await AsyncStorage.clear();
+  }
+  await Keychain.resetGenericPassword({ service: 'accessToken' });
+  await Keychain.resetGenericPassword({ service: 'refreshToken' });
+  RootNavigation.navigate('Login');
+};
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -51,41 +112,20 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        const credentials = await Keychain.getGenericPassword({ service: 'refreshToken' });
-        const refreshToken = credentials ? credentials.password : null;
-
-        if (refreshToken) {
-          // Attempt to get a new access token
-          const refreshRes = await axios.post(`${API_BASE_URL}/auth/refresh-token`, {
-            refreshToken
-          });
-
-          if (refreshRes.data.accessToken) {
-            const { accessToken, refreshToken: newRefreshToken } = refreshRes.data;
-
-            // Store new tokens securely
-            await Keychain.setGenericPassword('session', accessToken, { service: 'accessToken' });
-            await Keychain.setGenericPassword('session', newRefreshToken, { service: 'refreshToken' });
-
-            // Update original request header and retry
-            originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-            return apiClient(originalRequest);
-          }
-        }
+        const accessToken = await refreshTokens();
+        originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+        return apiClient(originalRequest);
       } catch (refreshError) {
-        console.error('Auto-refresh token failed:', refreshError);
-        // If refresh fails, it might be an invalid token. 
-        // We only logout if it's a REAL manual logout, but we need the user to re-auth
-        // However, user said "never logout". Let's give them what they want.
-        // If we don't clear storage, the app might try again next time it opens.
+        if (refreshError.rejected) {
+          // The server no longer accepts this session: sign in again
+          await endSession();
+          return Promise.reject(error);
+        }
+        // Network trouble while refreshing: keep the session, the next try can succeed
+        return Promise.reject(refreshError.code === 'ECONNABORTED' || !refreshError.response
+          ? Object.assign(error, { code: 'OFFLINE_REFRESH' })
+          : error);
       }
-
-      // If we reach here, auto-refresh failed. Only then we force login.
-      await AsyncStorage.clear();
-      await Keychain.resetGenericPassword({ service: 'accessToken' });
-      await Keychain.resetGenericPassword({ service: 'refreshToken' });
-      RootNavigation.navigate('Login');
-      return Promise.reject(error);
     }
 
     // Determine if we should show the full-screen error. Not when offline: the offline

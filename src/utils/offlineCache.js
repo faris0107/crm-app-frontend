@@ -34,7 +34,7 @@ export const loadOffline = async (name) => {
 };
 
 export const isOfflineError = (error) =>
-    error?.code === 'OFFLINE' || error?.message === 'Network Error' || (!error?.response && !!error?.request);
+    error?.code === 'OFFLINE' || error?.code === 'OFFLINE_REFRESH' || error?.message === 'Network Error' || (!error?.response && !!error?.request);
 
 export const savedAgo = (savedAt) => {
     const minutes = Math.round((Date.now() - savedAt) / 60000);
