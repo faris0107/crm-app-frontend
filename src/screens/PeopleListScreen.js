@@ -345,10 +345,16 @@ const PeopleListScreen = ({ route, navigation }) => {
         setIsDownloadingTemplate(true);
         try {
             const fileName = `contacts_template_${Math.floor(Date.now() / 1000)}.xlsx`;
-            await downloadApiFile('/people/download-template', fileName, XLSX_MIME, companyHeader);
-            appAlert('Download Complete', `Template saved to your Downloads folder as:\n${fileName}`);
+            const path = await downloadApiFile('/people/download-template', fileName, XLSX_MIME, companyHeader);
+            appAlert('Download Complete', `Template saved to your Downloads folder as:\n${fileName}\n\nFill one contact per row, then use Upload Excel File.`, [
+                { text: 'OK' },
+                { text: 'Open / Share', onPress: () => shareFile(path, XLSX_MIME).catch(() => {}) },
+            ]);
         } catch (error) {
-            appAlert('Error', error.message || 'Could not complete the download.');
+            appAlert('Download failed', error.message || 'Could not complete the download.', error.path ? [
+                { text: 'OK' },
+                { text: 'Open / Share', onPress: () => shareFile(error.path, XLSX_MIME).catch(() => {}) },
+            ] : undefined);
         } finally {
             setIsDownloadingTemplate(false);
         }
@@ -616,8 +622,10 @@ const PeopleListScreen = ({ route, navigation }) => {
         </TouchableOpacity>
     );
 
-    const activeFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.country, selectedFilters.state, selectedFilters.city, selectedFilters.area, selectedFilters.tag]
-        .filter(Boolean).length + (selectedFilters.assignment !== 'all' ? 1 : 0);
+    // Filters behind the filter icon (the badge); assignment is always on screen
+    const hiddenFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.country, selectedFilters.state, selectedFilters.city, selectedFilters.area, selectedFilters.tag]
+        .filter(Boolean).length;
+    const activeFilterCount = hiddenFilterCount + (selectedFilters.assignment !== 'all' ? 1 : 0);
 
     const optionList = optionPicker === 'country' ? (filterOptions.countries || [])
         : optionPicker === 'state' ? (filterOptions.states || [])
@@ -680,9 +688,9 @@ const PeopleListScreen = ({ route, navigation }) => {
                             style={styles.headerIconBtn}
                             hitSlop={HIT_SLOP}
                         >
-                            <Icon name="filter" size={22} color={showFilters || activeFilterCount ? Colors.primary : Colors.textLight} />
-                            {activeFilterCount > 0 && (
-                                <View style={styles.filterBadge}><Text style={styles.filterBadgeText}>{activeFilterCount}</Text></View>
+                            <Icon name="filter" size={22} color={showFilters || hiddenFilterCount ? Colors.primary : Colors.textLight} />
+                            {hiddenFilterCount > 0 && (
+                                <View style={styles.filterBadge}><Text style={styles.filterBadgeText}>{hiddenFilterCount}</Text></View>
                             )}
                         </TouchableOpacity>
                         {(!currentUser?.entity_id ? !!activeCompanyId : true) && (
@@ -717,6 +725,21 @@ const PeopleListScreen = ({ route, navigation }) => {
                 </View>
             </View>
 
+            {/* Assignment: always on screen; the other filters open with the filter icon */}
+            <View style={styles.assignmentBar}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                    {selectedFilters.showDeleted ? (
+                        chip('Viewing Archive · tap to leave', true, () => setSelectedFilters(prev => ({ ...prev, showDeleted: false })))
+                    ) : (
+                        <>
+                            {chip('All Contacts', selectedFilters.assignment === 'all', () => setSelectedFilters(prev => ({ ...prev, assignment: 'all' })))}
+                            {chip('Assigned to Me', selectedFilters.assignment === 'me', () => setSelectedFilters(prev => ({ ...prev, assignment: 'me' })))}
+                            {chip('Unassigned', selectedFilters.assignment === 'unassigned', () => setSelectedFilters(prev => ({ ...prev, assignment: 'unassigned' })))}
+                        </>
+                    )}
+                </ScrollView>
+            </View>
+
             {offlineSavedAt && (
                 <View style={styles.offlineNote}>
                     <Icon name="wifi-off" size={14} color={Colors.warning} />
@@ -735,18 +758,9 @@ const PeopleListScreen = ({ route, navigation }) => {
 
             {showFilters && (
                 <View style={styles.globalFilters}>
-                    {/* Assignment */}
+                    {/* Special Filter for Super Admin: Show Deleted */}
+                    {isGlobalSuper && (
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                        {!selectedFilters.showDeleted && (
-                            <>
-                                {chip('All Contacts', selectedFilters.assignment === 'all', () => setSelectedFilters(prev => ({ ...prev, assignment: 'all' })))}
-                                {chip('Assigned to Me', selectedFilters.assignment === 'me', () => setSelectedFilters(prev => ({ ...prev, assignment: 'me' })))}
-                                {chip('Unassigned', selectedFilters.assignment === 'unassigned', () => setSelectedFilters(prev => ({ ...prev, assignment: 'unassigned' })))}
-                            </>
-                        )}
-
-                        {/* Special Filter for Super Admin: Show Deleted */}
-                        {isGlobalSuper && (
                             <TouchableOpacity
                                 style={[styles.filterChip, selectedFilters.showDeleted && { backgroundColor: Colors.danger, borderColor: Colors.danger }]}
                                 onPress={() => setSelectedFilters(prev => ({ ...prev, showDeleted: !prev.showDeleted }))}
@@ -758,8 +772,8 @@ const PeopleListScreen = ({ route, navigation }) => {
                                     </Text>
                                 </View>
                             </TouchableOpacity>
-                        )}
                     </ScrollView>
+                    )}
 
                     {/* Follow-up */}
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
@@ -1204,10 +1218,8 @@ const styles = StyleSheet.create({
     searchContainer: {
         paddingHorizontal: 16,
         paddingTop: 12,
-        paddingBottom: 8,
+        paddingBottom: 0,
         backgroundColor: Colors.white,
-        borderBottomWidth: 1,
-        borderBottomColor: Colors.border,
     },
     searchInput: {
         backgroundColor: Colors.background,
@@ -1431,6 +1443,12 @@ const styles = StyleSheet.create({
         paddingVertical: 8,
         borderRadius: 20,
         backgroundColor: Colors.success + '15',
+    },
+    assignmentBar: {
+        backgroundColor: Colors.white,
+        paddingBottom: 10,
+        borderBottomWidth: 1,
+        borderBottomColor: Colors.border,
     },
     globalFilters: {
         backgroundColor: Colors.white,

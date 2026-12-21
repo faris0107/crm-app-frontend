@@ -67,7 +67,9 @@ const EditCompanyScreen = ({ route, navigation }) => {
                     const m = error.response?.data?.message || '';
                     const f = serverFieldError(m);
                     const map = { email: 'primary_email', mobile: 'primary_mobile', code: 'code', name: 'name' };
-                    if (f && map[f]) setErrors({ [map[f]]: m });
+                    const named = error.response?.data?.field;
+                    if (['code', 'primary_email', 'primary_mobile', 'name'].includes(named)) setErrors({ [named]: m });
+                    else if (f && map[f]) setErrors({ [map[f]]: m });
                     setModalConfig({
                         visible: true,
                         title: 'Could not update company',

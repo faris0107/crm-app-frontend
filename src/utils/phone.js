@@ -8,13 +8,34 @@ export const mobileExample = (iso) => {
     try {
         const ex = util.getExampleNumberForType(iso, PhoneNumberType.MOBILE);
         if (!ex) return null;
-        return {
-            digits: String(ex.getNationalNumber()).length,
-            sample: String(ex.getNationalNumber()),
-        };
+        // Some countries (e.g. Côte d'Ivoire) keep a leading 0 as part of the number
+        const sample = (ex.getItalianLeadingZero() ? '0' : '') + String(ex.getNationalNumber());
+        return { digits: sample.length, sample };
     } catch (e) {
         return null;
     }
+};
+
+/** Most digits a mobile number of this country can have (national part, without the country code) */
+export const mobileMaxDigits = (iso) => {
+    try {
+        const meta = util.getMetadataForRegion(iso);
+        const lengths = meta?.getMobile()?.possibleLengthArray() || [];
+        const all = lengths.length ? lengths : (meta?.getGeneralDesc()?.possibleLengthArray() || []);
+        return all.length ? Math.max(...all) : 15;
+    } catch (e) {
+        return 15;
+    }
+};
+
+/**
+ * Keeps what can be part of this country's mobile number: digits only, no leading 0
+ * (a trunk prefix, unless that country's numbers really start with 0), at most its length.
+ */
+export const cleanMobileInput = (text, iso) => {
+    let digits = String(text || '').replace(/\D/g, '');
+    if (!String(mobileExample(iso)?.sample || '').startsWith('0')) digits = digits.replace(/^0+/, '');
+    return digits.slice(0, mobileMaxDigits(iso));
 };
 
 /**
@@ -46,6 +67,17 @@ export const checkMobile = (typed, iso, countryName = 'the selected country') =>
     };
 };
 
+/** A saved number shown readably, e.g. '+919876543210' -> '+91 98765 43210' */
+export const displayMobile = (stored) => {
+    const value = String(stored || '').trim();
+    if (!value) return '';
+    try {
+        return util.format(value.startsWith('+') ? util.parse(value) : util.parse(value, 'IN'), PhoneNumberFormat.INTERNATIONAL);
+    } catch (e) {
+        return value;
+    }
+};
+
 /** Splits a saved number ('+919876543210') into its country and national digits */
 export const splitStoredMobile = (stored, fallbackIso = 'IN') => {
     const value = String(stored || '').trim();
@@ -54,7 +86,7 @@ export const splitStoredMobile = (stored, fallbackIso = 'IN') => {
         const number = value.startsWith('+') ? util.parse(value) : util.parse(value, fallbackIso);
         return {
             iso: util.getRegionCodeForNumber(number) || fallbackIso,
-            national: String(number.getNationalNumber()),
+            national: (number.getItalianLeadingZero() ? '0' : '') + String(number.getNationalNumber()),
         };
     } catch (e) {
         return { iso: fallbackIso, national: value.replace(/\D/g, '') };

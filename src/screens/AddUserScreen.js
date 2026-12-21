@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, Modal } from 'react-native';
 import { Colors } from '../theme/Colors';
 import AppInput from '../components/AppInput';
 import AppButton from '../components/AppButton';
@@ -23,6 +23,8 @@ const AddUserScreen = ({ navigation, route }) => {
     const [allL1, setAllL1] = useState([]);
     const [selectedAdminId, setSelectedAdminId] = useState(null);
     const [activeCompanyId, setActiveCompanyId] = useState(null);
+    // Changing the role of someone with a team (e.g. an L1 made Admin): pick the team's new manager
+    const [reassign, setReassign] = useState(null);
     const [formData, setFormData] = useState({
         name: editUser?.name || '',
         email: editUser?.email || '',
@@ -135,6 +137,16 @@ const AddUserScreen = ({ navigation, route }) => {
         fetchContext();
     }, []);
 
+    // Roles belong to a company. A Super Admin sees every company's roles, so keep the chosen
+    // role name (ADMIN / L1 / L2) but use that company's own role when the company changes.
+    useEffect(() => {
+        if (!formData.entity_id || !formData.role_id) return;
+        const current = roles.find(r => r.id === formData.role_id);
+        if (!current || !current.entity_id || current.entity_id === formData.entity_id) return;
+        const same = roles.find(r => r.name === current.name && r.entity_id === formData.entity_id);
+        if (same) setFormData(prev => ({ ...prev, role_id: same.id }));
+    }, [formData.entity_id, formData.role_id, roles]);
+
     // Fetch admins when company changes
     useEffect(() => {
         const fetchParents = async () => {
@@ -243,10 +255,34 @@ const AddUserScreen = ({ navigation, route }) => {
             onCancel: () => setModalConfig(prev => ({ ...prev, visible: false })),
             onConfirm: async () => {
                 setModalConfig(prev => ({ ...prev, visible: false }));
+                await save();
+            }
+        });
+    };
+
+    // The server asks who takes over this person's team (code REASSIGN_REPORTS)
+    const askReassign = async (data) => {
+        let candidates = [];
+        try {
+            const res = await apiClient.get(`/users?entity_id=${data.entity_id}`);
+            candidates = (res.data || []).filter(u =>
+                u.Role?.name === data.parent_role
+                && String(u.id) !== String(editUser?.id)
+                && u.active !== false
+                // A company Admin hands L2s only to L1s of their own team
+                && !(currentUser?.entity_id && currentUser.role === 'ADMIN' && data.parent_role === 'L1'
+                    && String(u.parent_id) !== String(currentUser.id)));
+        } catch (e) {
+            console.error('Failed to load managers', e);
+        }
+        setReassign({ ...data, candidates });
+    };
+
+    const save = async (extra = {}) => {
                 setLoading(true);
                 try {
                     let res;
-                    const payload = { ...formData, login_id: loginField.loginId || undefined };
+                    const payload = { ...formData, login_id: loginField.loginId || undefined, ...extra };
                     if (editUser) {
                         res = await apiClient.put(`/users/${editUser.id}`, payload);
                     } else {
@@ -267,6 +303,10 @@ const AddUserScreen = ({ navigation, route }) => {
                         }
                     });
                 } catch (error) {
+                    if (error.response?.status === 409 && error.response.data?.code === 'REASSIGN_REPORTS') {
+                        await askReassign(error.response.data);
+                        return;
+                    }
                     const message = error.response?.data?.message || `Failed to ${editUser ? 'update' : 'add'} user`;
                     // "User with this email already exists…" → show it under the email field too
                     const serverField = error.response?.data?.field;
@@ -283,11 +323,11 @@ const AddUserScreen = ({ navigation, route }) => {
                 } finally {
                     setLoading(false);
                 }
-            }
-        });
     };
 
-    const availableRoles = roles.filter(r => {
+    const selectedRoleName = roles.find(r => r.id === formData.role_id)?.name;
+
+    const allowedRoles = roles.filter(r => {
         if (!currentUser) return false;
 
         const isSystem = !currentUser.entity_id;
@@ -313,6 +353,12 @@ const AddUserScreen = ({ navigation, route }) => {
 
         return false;
     });
+
+    // One chip per role name: the chosen company's own role (a Super Admin gets every company's roles)
+    const availableRoles = (formData.entity_id
+        ? allowedRoles.filter(r => !r.entity_id || r.entity_id === formData.entity_id)
+        : allowedRoles
+    ).filter((r, i, list) => list.findIndex(x => x.name === r.name) === i);
 
     const [showAdminDropdown, setShowAdminDropdown] = useState(false);
     const [showL1Dropdown, setShowL1Dropdown] = useState(false);
@@ -386,13 +432,13 @@ const AddUserScreen = ({ navigation, route }) => {
                             key={r.id}
                             style={[
                                 styles.roleOption,
-                                formData.role_id === r.id && styles.roleOptionSelected
+                                selectedRoleName === r.name && styles.roleOptionSelected
                             ]}
                             onPress={() => setField('role_id', r.id, ['parent_id', 'admin', 'entity_id'])}
                         >
                             <Text style={[
                                 styles.roleOptionText,
-                                formData.role_id === r.id && styles.roleOptionTextSelected
+                                selectedRoleName === r.name && styles.roleOptionTextSelected
                             ]}>{r.name}</Text>
                         </TouchableOpacity>
                     ))}
@@ -599,6 +645,47 @@ const AddUserScreen = ({ navigation, route }) => {
                 )}
             </ScrollView>
 
+            <Modal visible={!!reassign} transparent animationType="fade" onRequestClose={() => setReassign(null)}>
+                <View style={styles.reassignBackdrop}>
+                    <View style={styles.reassignCard}>
+                        <Text style={styles.reassignTitle}>Who will they report to?</Text>
+                        <Text style={styles.reassignMessage}>{reassign?.message}</Text>
+                        {!!reassign?.reports?.length && (
+                            <Text style={styles.reassignNames} numberOfLines={3}>
+                                {reassign.reports.map(r => r.name).join(', ')}
+                            </Text>
+                        )}
+                        <ScrollView style={{ maxHeight: 260 }}>
+                            {reassign?.candidates?.length ? reassign.candidates.map(u => (
+                                <TouchableOpacity
+                                    key={u.id}
+                                    style={styles.adminItem}
+                                    onPress={() => {
+                                        setReassign(null);
+                                        save({ reassign_reports_to: u.id });
+                                    }}
+                                >
+                                    <View style={styles.adminItemInfo}>
+                                        <Text style={styles.adminName}>{u.name}</Text>
+                                        <Text style={styles.adminEmail}>{u.email}</Text>
+                                    </View>
+                                    <Icon name="chevron-right" size={16} color={Colors.textLight} />
+                                </TouchableOpacity>
+                            )) : (
+                                <Text style={styles.emptyMsg}>
+                                    {reassign?.parent_role === 'L1'
+                                        ? 'There is no other L1 Manager to take them. Add an L1 Manager first, then change this role.'
+                                        : 'There is no other Admin to take them. Add another Admin first, then change this role.'}
+                                </Text>
+                            )}
+                        </ScrollView>
+                        <TouchableOpacity style={styles.reassignCancel} onPress={() => setReassign(null)}>
+                            <Text style={styles.reassignCancelText}>Cancel</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
+
             <AppConfirmModal
                 visible={modalConfig.visible}
                 title={modalConfig.title}
@@ -613,6 +700,13 @@ const AddUserScreen = ({ navigation, route }) => {
 };
 
 const styles = StyleSheet.create({
+    reassignBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 24 },
+    reassignCard: { backgroundColor: Colors.white, borderRadius: 20, padding: 20 },
+    reassignTitle: { fontSize: 18, fontWeight: '700', color: Colors.text, marginBottom: 8 },
+    reassignMessage: { fontSize: 14, color: Colors.textLight, lineHeight: 20 },
+    reassignNames: { fontSize: 13, color: Colors.text, fontWeight: '600', marginTop: 6, marginBottom: 10 },
+    reassignCancel: { marginTop: 12, paddingVertical: 12, alignItems: 'center' },
+    reassignCancelText: { fontSize: 15, fontWeight: '700', color: Colors.primary },
     container: { flex: 1, backgroundColor: Colors.background },
     header: {
         flexDirection: 'row',

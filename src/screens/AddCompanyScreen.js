@@ -88,8 +88,11 @@ const AddCompanyScreen = ({ navigation }) => {
                     const m = error.response?.data?.message || '';
                     const f = serverFieldError(m);
                     const map = { email: 'primary_email', mobile: 'primary_mobile', code: 'code', name: 'name' };
-                    if (error.response?.data?.field === 'admin_login_id') {
+                    const named = error.response?.data?.field;
+                    if (named === 'admin_login_id') {
                         setErrors({ admin_login_id: m });
+                    } else if (['code', 'primary_email', 'primary_mobile', 'name'].includes(named)) {
+                        setErrors({ [named]: m });
                     } else if (/admin password/i.test(m)) {
                         setErrors({ admin_password: 'This admin is new, so please set a password (at least 6 characters)' });
                     } else if (f && map[f]) setErrors({ [map[f]]: m });

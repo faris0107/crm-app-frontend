@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
-import { SkeletonDetail } from '../components/Skeleton';
+import { SkeletonContactDetail } from '../components/Skeleton';
 import AppConfirmModal from '../components/AppConfirmModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
-import { callContact, smsContact, whatsappContact } from '../utils/contactActions';
+import { callContact, whatsappContact } from '../utils/contactActions';
+import { displayMobile } from '../utils/phone';
 import { followUpInfo, formatDateOnly, addDaysLocal, FOLLOW_UP_COLORS, FOLLOW_UP_PRESETS } from '../utils/dates';
 import OutcomePicker from '../components/OutcomePicker';
 import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactStatus';
@@ -15,6 +16,11 @@ import { getOutbox, queueUpdate, personWithOutbox, isLocalId, discardOutboxItem 
 import { appAlert } from '../components/AppAlert';
 
 const TIMELINE_PREVIEW = 2;
+const UPDATE_TABS = [
+    { key: 'status', label: 'Status', icon: 'flag' },
+    { key: 'call', label: 'Call', icon: 'phone' },
+    { key: 'message', label: 'Message', icon: 'message-circle' },
+];
 const timelineTime = (item) => item.timestamp || item.createdAt || item.created_at;
 
 const PersonDetailScreen = ({ route, navigation }) => {
@@ -27,6 +33,8 @@ const PersonDetailScreen = ({ route, navigation }) => {
     const [savingFollowUp, setSavingFollowUp] = useState(false);
     const [savingOutcome, setSavingOutcome] = useState(null); // 'call_status' | 'message_status'
     const [timelineOpen, setTimelineOpen] = useState(false);
+    const [statuses, setStatuses] = useState([]);
+    const [updateTab, setUpdateTab] = useState('status');
     // Newest event at the top
     const timeline = React.useMemo(
         () => [...(person?.Timelines || [])].sort(
@@ -94,8 +102,24 @@ const PersonDetailScreen = ({ route, navigation }) => {
         return unsubscribe;
     }, [navigation, personId]);
 
+    // The company's statuses, to change the status here (kept on the phone for offline use)
+    useEffect(() => {
+        const key = `statuses:${entityId || 'own'}`;
+        apiClient.get('/statuses', { headers: entityId ? { 'X-Company-Context': entityId } : {} })
+            .then(res => {
+                setStatuses(res.data || []);
+                saveOffline(key, res.data || []);
+            })
+            .catch(async (error) => {
+                if (!isOfflineError(error)) return;
+                const cached = await loadOffline(key);
+                if (cached) setStatuses(cached.data || []);
+            });
+    }, [entityId]);
+
     // Saves fields now, or on this phone when offline (sent when back online)
-    const saveField = async (changes) => {
+    // display: how the change looks until synced (e.g. the new status' name and colour)
+    const saveField = async (changes, display = {}) => {
         if (!isLocalId(personId)) {
             try {
                 await apiClient.put(`/people/${personId}`, changes, {
@@ -107,8 +131,19 @@ const PersonDetailScreen = ({ route, navigation }) => {
                 if (!isOfflineError(error)) throw error;
             }
         }
-        await queueUpdate(personId, changes);
+        await queueUpdate(personId, changes, display);
         await fetchDetail();
+    };
+
+    const setStatus = async (status) => {
+        setSavingOutcome('status_id');
+        try {
+            await saveField({ status_id: status.id }, { Status: { name: status.name, color: status.color } });
+        } catch (error) {
+            appAlert('Error', error.response?.data?.message || 'Could not update the status');
+        } finally {
+            setSavingOutcome(null);
+        }
     };
 
     // Sets (or clears, with null) the follow-up date straight from this screen
@@ -256,7 +291,17 @@ const PersonDetailScreen = ({ route, navigation }) => {
     if (loading) {
         return (
             <View style={{ flex: 1, backgroundColor: Colors.background }}>
-                <SkeletonDetail actions sections={4} />
+                <SkeletonContactDetail
+                    header={(
+                        <View style={styles.header}>
+                            <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 4 }}>
+                                <Icon name="chevron-left" size={24} color={Colors.primary} />
+                            </TouchableOpacity>
+                            <Text style={styles.headerTitle}>Contact Detail</Text>
+                            <View style={{ width: 40 }} />
+                        </View>
+                    )}
+                />
             </View>
         );
     }
@@ -285,13 +330,30 @@ const PersonDetailScreen = ({ route, navigation }) => {
             </View>
 
             <ScrollView contentContainerStyle={styles.content}>
-                <View style={styles.profileHeader}>
-                    <View style={styles.avatarLarge} />
+                {/* Name, ID and mobile, then Call / WhatsApp */}
+                <View style={styles.topCard}>
                     <Text style={styles.name}>{person?.name}</Text>
-                    <View style={[styles.statusBadge, { backgroundColor: person?.Status?.color + '20' }]}>
-                        <Text style={[styles.statusText, { color: person?.Status?.color }]}>
-                            {person?.Status?.name}
-                        </Text>
+                    <View style={styles.metaRow}>
+                        {!!(person?.text_id || person?.textId) && (
+                            <View style={styles.metaItem}>
+                                <Icon name="hash" size={13} color={Colors.textLight} />
+                                <Text style={styles.metaText}>{person?.text_id || person?.textId}</Text>
+                            </View>
+                        )}
+                        <View style={styles.metaItem}>
+                            <Icon name="smartphone" size={13} color={Colors.textLight} />
+                            <Text style={styles.metaText}>{person?.mobile ? displayMobile(person.mobile) : 'No mobile'}</Text>
+                        </View>
+                    </View>
+                    <View style={styles.actionRow}>
+                        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#E0F2FE' }]} onPress={() => callContact(person)}>
+                            <Icon name="phone" size={18} color="#0369A1" />
+                            <Text style={[styles.actionBtnText, { color: '#0369A1' }]}>Call</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#DCFCE7' }]} onPress={() => whatsappContact(person)}>
+                            <Icon name="message-circle" size={18} color="#15803D" />
+                            <Text style={[styles.actionBtnText, { color: '#15803D' }]}>WhatsApp</Text>
+                        </TouchableOpacity>
                     </View>
                 </View>
 
@@ -312,21 +374,6 @@ const PersonDetailScreen = ({ route, navigation }) => {
                         <Text style={styles.offlineNoteText}>Offline: showing the copy saved {savedAgo(offlineSavedAt)}</Text>
                     </View>
                 )}
-
-                <View style={styles.actionRow}>
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#E0F2FE' }]} onPress={() => callContact(person)}>
-                        <Icon name="phone" size={18} color="#0369A1" style={{ marginBottom: 4 }} />
-                        <Text style={styles.actionBtnText}>Call</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#DCFCE7' }]} onPress={() => whatsappContact(person)}>
-                        <Icon name="message-circle" size={18} color="#15803D" style={{ marginBottom: 4 }} />
-                        <Text style={styles.actionBtnText}>WhatsApp</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#FEF3C7' }]} onPress={() => smsContact(person)}>
-                        <Icon name="message-square" size={18} color="#B45309" style={{ marginBottom: 4 }} />
-                        <Text style={styles.actionBtnText}>SMS</Text>
-                    </TouchableOpacity>
-                </View>
 
                 {/* Timeline: newest first; the latest few, tap to see all */}
                 <View style={styles.section}>
@@ -370,6 +417,74 @@ const PersonDetailScreen = ({ route, navigation }) => {
                         <Text style={[styles.emptyText, { marginTop: 8 }]}>No timeline events recorded</Text>
                     )}
                 </View>
+
+
+                {/* Status, call status and message status, one tab each */}
+                {!person?.is_deleted && (
+                    <View style={styles.section}>
+                        <View style={styles.tabBar}>
+                            {UPDATE_TABS.map(tab => {
+                                const active = updateTab === tab.key;
+                                const value = tab.key === 'status' ? person?.Status?.name
+                                    : tab.key === 'call' ? person?.call_status : person?.message_status;
+                                const color = tab.key === 'status' ? (person?.Status?.color || Colors.textLight) : outcomeColor(value);
+                                return (
+                                    <TouchableOpacity
+                                        key={tab.key}
+                                        style={[styles.tab, active && styles.tabActive]}
+                                        onPress={() => setUpdateTab(tab.key)}
+                                    >
+                                        <View style={styles.tabLabelRow}>
+                                            <Icon name={tab.icon} size={13} color={active ? Colors.primary : Colors.textLight} />
+                                            <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{tab.label}</Text>
+                                        </View>
+                                        <Text style={[styles.tabValue, { color: value ? color : Colors.textLight }]} numberOfLines={1}>
+                                            {value || 'Not set'}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                        <View style={[styles.infoCard, styles.tabPanel]}>
+                            {updateTab === 'status' && (
+                                <>
+                                    <View style={styles.outcomeHeader}>
+                                        <Icon name="flag" size={16} color={Colors.textLight} />
+                                        <Text style={styles.outcomeLabel}>Status</Text>
+                                        {savingOutcome === 'status_id' && <ActivityIndicator size="small" color={Colors.primary} />}
+                                    </View>
+                                    {canEdit ? (
+                                        <View style={styles.statusChips}>
+                                            {statuses.length === 0 && <Text style={styles.emptyText}>Loading statuses...</Text>}
+                                            {statuses.map(s => {
+                                                const active = person?.status_id === s.id;
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={s.id}
+                                                        style={[styles.statusChip, { borderColor: s.color }, active && { backgroundColor: s.color }]}
+                                                        onPress={() => !active && setStatus(s)}
+                                                        disabled={!!savingOutcome || !!offlineSavedAt}
+                                                    >
+                                                        {active && <Icon name="check" size={12} color={Colors.white} style={{ marginRight: 4 }} />}
+                                                        <Text style={[styles.statusChipText, { color: active ? Colors.white : s.color }]}>{s.name}</Text>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                        </View>
+                                    ) : (
+                                        <View style={[styles.statusBadge, { backgroundColor: (person?.Status?.color || Colors.border) + '20' }]}>
+                                            <Text style={[styles.statusText, { color: person?.Status?.color || Colors.textLight }]}>
+                                                {person?.Status?.name || 'No Status'}
+                                            </Text>
+                                        </View>
+                                    )}
+                                </>
+                            )}
+                            {updateTab === 'call' && renderOutcome('call_status', 'Call status', 'phone', CALL_STATUSES)}
+                            {updateTab === 'message' && renderOutcome('message_status', 'Message status', 'message-circle', MESSAGE_STATUSES)}
+                        </View>
+                    </View>
+                )}
 
                 {!person?.is_deleted && (
                     <View style={styles.section}>
@@ -418,17 +533,6 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     </View>
                 )}
 
-                {!person?.is_deleted && (
-                    <View style={styles.section}>
-                        <Text style={styles.sectionTitle}>Call & Message Status</Text>
-                        <View style={styles.infoCard}>
-                            {renderOutcome('call_status', 'Call status', 'phone', CALL_STATUSES)}
-                            <View style={styles.outcomeDivider} />
-                            {renderOutcome('message_status', 'Message status', 'message-circle', MESSAGE_STATUSES)}
-                        </View>
-                    </View>
-                )}
-
                 {person?.is_deleted && (
                     <View style={styles.deleteWarning}>
                         <Icon name="alert-triangle" size={18} color={Colors.danger} />
@@ -439,19 +543,24 @@ const PersonDetailScreen = ({ route, navigation }) => {
                 <View style={styles.section}>
                     <Text style={styles.sectionTitle}>Information</Text>
                     <View style={styles.infoCard}>
-                        <InfoItem label="ID" value={person?.text_id || person?.textId || 'N/A'} />
-                        <InfoItem label="Mobile" value={person?.mobile || 'N/A'} />
+                        <InfoItem label="Assigned To" value={person?.Assignee?.name || 'Unassigned'} />
                         <InfoItem label="Tags" value={renderTags()} />
                         <InfoItem label="Referred By" value={person?.referred_by || 'N/A'} />
-                        <InfoItem label="Assigned To" value={person?.Assignee?.name || 'Unassigned'} />
-                        <InfoItem label="Area" value={person?.area || 'N/A'} />
-                        <InfoItem label="City" value={person?.city || 'N/A'} />
-                        <InfoItem label="State" value={person?.state || 'N/A'} />
-                        <InfoItem label="Country" value={person?.country || 'N/A'} />
-                        <InfoItem label="Created At" value={formatDate(person?.created_at || person?.createdAt)} />
-                        {person?.Creator?.name && <InfoItem label="Created By" value={person.Creator.name} />}
-                        {person?.updated_at && <InfoItem label="Updated At" value={formatDate(person.updated_at || person.updatedAt)} />}
-                        {person?.Updater?.name && <InfoItem label="Updated By" value={person.Updater.name} />}
+                        <InfoItem
+                            label="Location"
+                            value={[person?.area, person?.city, person?.state, person?.country].filter(Boolean).join(', ') || 'N/A'}
+                        />
+                        <InfoItem
+                            label="Created"
+                            value={`${formatDate(person?.created_at || person?.createdAt)}${person?.Creator?.name ? `\nby ${person.Creator.name}` : ''}`}
+                        />
+                        {!!(person?.updated_at || person?.updatedAt) && (
+                            <InfoItem
+                                label="Updated"
+                                value={`${formatDate(person.updated_at || person.updatedAt)}${person?.Updater?.name ? `\nby ${person.Updater.name}` : ''}`}
+                                last
+                            />
+                        )}
                     </View>
                 </View>
 
@@ -511,8 +620,8 @@ const PersonDetailScreen = ({ route, navigation }) => {
     );
 };
 
-const InfoItem = ({ label, value }) => (
-    <View style={styles.infoItem}>
+const InfoItem = ({ label, value, last }) => (
+    <View style={[styles.infoItem, last && { borderBottomWidth: 0 }]}>
         <Text style={styles.infoLabel}>{label}</Text>
         <Text style={styles.infoValue}>{value}</Text>
     </View>
@@ -543,25 +652,74 @@ const styles = StyleSheet.create({
         fontSize: 16,
     },
     content: {
-        padding: 24,
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 120,
     },
-    profileHeader: {
-        alignItems: 'center',
-        marginBottom: 32,
-    },
-    avatarLarge: {
-        width: 100,
-        height: 100,
-        borderRadius: 50,
-        backgroundColor: Colors.border,
-        marginBottom: 16,
+    topCard: {
+        backgroundColor: Colors.white,
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 20,
+        elevation: 2,
     },
     name: {
-        fontSize: 24,
+        fontSize: 22,
         fontWeight: '800',
         color: Colors.text,
+    },
+    metaRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        marginTop: 6,
+    },
+    metaItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginRight: 16,
+        marginTop: 2,
+    },
+    metaText: {
+        fontSize: 14,
+        color: Colors.textLight,
+        fontWeight: '600',
+        marginLeft: 5,
+    },
+    tabBar: {
+        flexDirection: 'row',
+        backgroundColor: Colors.white,
+        borderRadius: 14,
+        padding: 4,
+        marginBottom: 10,
+        elevation: 1,
+    },
+    tab: {
+        flex: 1,
+        paddingVertical: 8,
+        paddingHorizontal: 6,
+        borderRadius: 10,
+        alignItems: 'center',
+    },
+    tabActive: {
+        backgroundColor: Colors.primary + '12',
+    },
+    tabLabelRow: { flexDirection: 'row', alignItems: 'center' },
+    tabLabel: { fontSize: 13, fontWeight: '700', color: Colors.textLight, marginLeft: 5 },
+    tabLabelActive: { color: Colors.primary },
+    tabValue: { fontSize: 11, fontWeight: '600', marginTop: 3 },
+    tabPanel: { minHeight: 90 },
+    statusChips: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 12 },
+    statusChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderWidth: 1.5,
+        borderRadius: 18,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        marginRight: 8,
         marginBottom: 8,
     },
+    statusChipText: { fontSize: 13, fontWeight: '700' },
     statusBadge: {
         paddingHorizontal: 16,
         paddingVertical: 8,
@@ -573,27 +731,30 @@ const styles = StyleSheet.create({
     },
     actionRow: {
         flexDirection: 'row',
-        justifyContent: 'space-around',
-        marginBottom: 32,
+        marginTop: 14,
     },
     actionBtn: {
-        width: '30%',
-        padding: 14,
-        borderRadius: 12,
+        flex: 1,
+        flexDirection: 'row',
+        justifyContent: 'center',
         alignItems: 'center',
+        paddingVertical: 11,
+        borderRadius: 12,
+        marginRight: 10,
     },
     actionBtnText: {
         fontWeight: '700',
-        color: Colors.text,
+        marginLeft: 8,
+        fontSize: 15,
     },
     section: {
-        marginBottom: 32,
+        marginBottom: 24,
     },
     sectionTitle: {
-        fontSize: 18,
+        fontSize: 17,
         fontWeight: '700',
         color: Colors.text,
-        marginBottom: 16,
+        marginBottom: 12,
     },
     infoCard: {
         backgroundColor: Colors.white,

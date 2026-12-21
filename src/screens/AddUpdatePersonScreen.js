@@ -19,7 +19,7 @@ import { CALL_STATUSES, MESSAGE_STATUSES } from '../utils/contactStatus';
 import { appAlert } from '../components/AppAlert';
 import SuggestInput, { matchSuggestions, SuggestionList } from '../components/SuggestInput';
 import { countryNames, stateNames, cityNames, countryNameOf } from '../utils/locationOptions';
-import { checkMobile, splitStoredMobile, mobileExample } from '../utils/phone';
+import { checkMobile, splitStoredMobile, mobileExample, mobileMaxDigits, cleanMobileInput } from '../utils/phone';
 import { saveOffline, loadOffline, isOfflineError } from '../utils/offlineCache';
 import { queueCreate, queueUpdate, isLocalId } from '../utils/outbox';
 
@@ -658,14 +658,19 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     defaultValue={initialPhone.national}
                     defaultCode={initialPhone.iso}
                     layout="first"
+                    value={mobileRaw}
                     onChangeCountry={(c) => {
                         setPhoneCountry({ iso: c.cca2, name: typeof c.name === 'string' ? c.name : (c.name?.common || c.cca2) });
+                        // Another country may allow fewer digits
+                        setMobileRaw(prev => cleanMobileInput(prev, c.cca2));
                         clearError(setErrors, 'mobile');
                     }}
                     onChangeText={(text) => {
-                        setMobileRaw(text);
+                        // Only digits, and no more than the selected country's mobile numbers have
+                        setMobileRaw(cleanMobileInput(text, phoneCountry.iso));
                         clearError(setErrors, 'mobile');
                     }}
+                    textInputProps={{ maxLength: mobileMaxDigits(phoneCountry.iso), keyboardType: 'number-pad' }}
                     onChangeFormattedText={(text) => {
                         setForm(prev => ({ ...prev, mobile: text }));
                     }}

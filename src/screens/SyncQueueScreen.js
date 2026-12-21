@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, FlatList, ActivityIndicator }
 import Icon from 'react-native-vector-icons/Feather';
 import { Colors } from '../theme/Colors';
 import { appAlert } from '../components/AppAlert';
+import { SkeletonList } from '../components/Skeleton';
 import {
     getOutbox, subscribeOutbox, flushOutbox, retryOutboxItem, discardOutboxItem,
 } from '../utils/outbox';
@@ -25,8 +26,12 @@ const timeAgo = (ts) => {
 const SyncQueueScreen = ({ navigation }) => {
     const [items, setItems] = useState([]);
     const [syncing, setSyncing] = useState(false);
+    const [loaded, setLoaded] = useState(false);
 
-    const load = useCallback(async () => setItems(await getOutbox()), []);
+    const load = useCallback(async () => {
+        setItems(await getOutbox());
+        setLoaded(true);
+    }, []);
     useEffect(() => {
         load();
         return subscribeOutbox(load);
@@ -104,6 +109,7 @@ const SyncQueueScreen = ({ navigation }) => {
                 <Text style={styles.headerTitle}>Offline changes</Text>
                 <View style={{ width: 32 }} />
             </View>
+            {!loaded ? <SkeletonList variant="sync" count={4} /> : <>
             <Text style={styles.summary}>
                 {items.length === 0
                     ? 'Everything is synced.'
@@ -127,6 +133,7 @@ const SyncQueueScreen = ({ navigation }) => {
                     <Text style={styles.syncBtnText}>{syncing ? 'Syncing…' : `Sync now (${waiting})`}</Text>
                 </TouchableOpacity>
             )}
+            </>}
         </View>
     );
 };

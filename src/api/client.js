@@ -140,4 +140,5 @@ apiClient.interceptors.response.use(
   }
 );
 
+export { refreshTokens };
 export default apiClient;

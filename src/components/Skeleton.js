@@ -49,22 +49,30 @@ const Row = ({ children, style }) => <View style={[styles.row, style]}>{children
 
 // --- Ready-made layouts ---
 
-// Contact card: name, ID, assignee, status badge, buttons
+// Contact card: name with the status badge on the right, ID, assignee, Call button bottom-left
 const ContactItem = () => (
     <Card>
-        <Row>
-            <View style={{ flex: 1 }}>
-                <Bone width="60%" height={16} />
-                <Bone width="30%" height={11} style={styles.gap6} />
-                <Bone width="40%" height={11} style={styles.gap6} />
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-                <Bone width={78} height={24} radius={8} />
-                <Row style={styles.gap10}>
-                    <Bone width={34} height={34} radius={17} />
-                    <Bone width={34} height={34} radius={17} style={{ marginLeft: 8 }} />
-                </Row>
-            </View>
+        <Row style={{ justifyContent: 'space-between' }}>
+            <Bone width="50%" height={18} />
+            <Bone width={104} height={36} radius={10} />
+        </Row>
+        <Bone width="28%" height={11} style={styles.gap6} />
+        <Bone width="38%" height={12} style={styles.gap10} />
+        <Bone width={84} height={34} radius={20} style={styles.gap14} />
+    </Card>
+);
+
+// Offline change: name and time, changed fields, action chips
+const SyncItem = () => (
+    <Card>
+        <Row style={{ justifyContent: 'space-between' }}>
+            <Bone width="50%" height={15} />
+            <Bone width={60} height={11} />
+        </Row>
+        <Bone width="70%" height={12} style={styles.gap10} />
+        <Row style={styles.gap10}>
+            <Bone width={70} height={28} radius={16} />
+            <Bone width={70} height={28} radius={16} style={{ marginLeft: 8 }} />
         </Row>
     </Card>
 );
@@ -114,7 +122,7 @@ const TeamItem = () => (
     </Card>
 );
 
-const ITEMS = { contact: ContactItem, person: PersonItem, status: StatusItem, team: TeamItem };
+const ITEMS = { contact: ContactItem, person: PersonItem, status: StatusItem, team: TeamItem, sync: SyncItem };
 
 export const SkeletonList = ({ variant = 'person', count = 7, style, header }) => {
     const Item = ITEMS[variant] || PersonItem;
@@ -126,22 +134,46 @@ export const SkeletonList = ({ variant = 'person', count = 7, style, header }) =
     );
 };
 
-// Contact / user detail: avatar + name header, action buttons, info cards
-export const SkeletonDetail = ({ actions = true, sections = 3 }) => (
+// Timeline: title and count, then dots joined by a line
+const TimelineBlock = () => (
+    <View style={styles.gap24}>
+        <Row style={{ justifyContent: 'space-between' }}>
+            <Bone width="30%" height={16} />
+            <Bone width={60} height={12} />
+        </Row>
+        {[0, 1, 2].map(i => (
+            <Row key={i} style={[styles.gap14, { alignItems: 'flex-start' }]}>
+                <View style={{ width: 30, alignItems: 'center' }}>
+                    <Bone width={12} height={12} radius={6} />
+                    {i < 2 && <Bone width={2} height={34} radius={1} style={{ marginTop: 4 }} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                    <Bone width="75%" height={13} />
+                    <Bone width="50%" height={11} style={styles.gap6} />
+                </View>
+            </Row>
+        ))}
+    </View>
+);
+
+// Contact / user detail: avatar + name header, status, action buttons, optional timeline, info cards
+export const SkeletonDetail = ({ actions = true, timeline = false, sections = 3, header }) => (
     <SkeletonGroup style={styles.flex}>
+        {header}
         <ScrollView contentContainerStyle={styles.list} scrollEnabled={false}>
             <View style={styles.center}>
-                <Bone width={84} height={84} radius={42} />
-                <Bone width="50%" height={20} style={styles.gap14} />
-                <Bone width="30%" height={12} style={styles.gap10} />
+                <Bone width={100} height={100} radius={50} />
+                <Bone width="50%" height={22} style={styles.gap14} />
+                <Bone width={90} height={26} radius={8} style={styles.gap10} />
             </View>
             {actions && (
-                <Row style={[styles.gap14, { justifyContent: 'space-between' }]}>
-                    <Bone width="30%" height={48} radius={14} />
-                    <Bone width="30%" height={48} radius={14} />
-                    <Bone width="30%" height={48} radius={14} />
+                <Row style={[styles.gap14, { justifyContent: 'space-around' }]}>
+                    <Bone width="30%" height={62} radius={12} />
+                    <Bone width="30%" height={62} radius={12} />
+                    <Bone width="30%" height={62} radius={12} />
                 </Row>
             )}
+            {timeline && <TimelineBlock />}
             {Array.from({ length: sections }).map((_, i) => (
                 <View key={i} style={styles.gap14}>
                     <Bone width="35%" height={14} style={{ marginBottom: 10 }} />
@@ -149,6 +181,52 @@ export const SkeletonDetail = ({ actions = true, sections = 3 }) => (
                         <Bone width="90%" height={12} />
                         <Bone width="70%" height={12} style={styles.gap10} />
                         <Bone width="80%" height={12} style={styles.gap10} />
+                    </Card>
+                </View>
+            ))}
+        </ScrollView>
+    </SkeletonGroup>
+);
+
+// Contact detail: name / ID / mobile card with Call and WhatsApp, timeline, the 3 update tabs, sections
+export const SkeletonContactDetail = ({ header }) => (
+    <SkeletonGroup style={styles.flex}>
+        {header}
+        <ScrollView contentContainerStyle={styles.detailList} scrollEnabled={false}>
+            <Card>
+                <Bone width="55%" height={22} />
+                <Row style={styles.gap10}>
+                    <Bone width={70} height={13} />
+                    <Bone width={130} height={13} style={{ marginLeft: 16 }} />
+                </Row>
+                <Row style={styles.gap14}>
+                    <Bone height={44} radius={12} style={{ flex: 1, marginRight: 10 }} />
+                    <Bone height={44} radius={12} style={{ flex: 1, marginRight: 10 }} />
+                </Row>
+            </Card>
+            <TimelineBlock />
+            <Card style={[styles.gap24, { padding: 4, flexDirection: 'row' }]}>
+                {[0, 1, 2].map(i => (
+                    <View key={i} style={{ flex: 1, alignItems: 'center', paddingVertical: 8 }}>
+                        <Bone width="60%" height={12} />
+                        <Bone width="45%" height={10} style={styles.gap6} />
+                    </View>
+                ))}
+            </Card>
+            <Card>
+                <Bone width="30%" height={13} />
+                <Row style={[styles.gap14, { flexWrap: 'wrap' }]}>
+                    {[80, 96, 104, 60].map((w, i) => (
+                        <Bone key={i} width={w} height={32} radius={16} style={{ marginRight: 8, marginBottom: 8 }} />
+                    ))}
+                </Row>
+            </Card>
+            {[0, 1].map(i => (
+                <View key={i} style={styles.gap10}>
+                    <Bone width="30%" height={15} style={{ marginBottom: 10 }} />
+                    <Card>
+                        <Bone width="90%" height={12} />
+                        <Bone width="70%" height={12} style={styles.gap10} />
                     </Card>
                 </View>
             ))}
@@ -194,6 +272,7 @@ export const SkeletonForm = ({ fields = 5 }) => (
 const styles = StyleSheet.create({
     flex: { flex: 1 },
     list: { padding: 16 },
+    detailList: { paddingHorizontal: 16, paddingTop: 12 },
     card: {
         backgroundColor: Colors.white,
         borderRadius: 16,
@@ -209,6 +288,7 @@ const styles = StyleSheet.create({
     gap6: { marginTop: 6 },
     gap10: { marginTop: 10 },
     gap14: { marginTop: 14 },
+    gap24: { marginTop: 24 },
 });
 
 export default SkeletonList;
