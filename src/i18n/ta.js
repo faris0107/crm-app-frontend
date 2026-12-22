@@ -609,10 +609,6 @@ export default {
         'Profile': 'சுயவிவரம்',
         'Admin Controls': 'நிர்வாகக் கட்டுப்பாடுகள்',
         'System Controls': 'அமைப்புக் கட்டுப்பாடுகள்',
-        'Download Full Backup': 'முழு காப்புப்பிரதியைப் பதிவிறக்கு',
-        'Backup saved': 'காப்புப்பிரதி சேமிக்கப்பட்டது',
-        'Backup failed': 'காப்புப்பிரதி தோல்வியடைந்தது',
-        'Could not download the backup.': 'காப்புப்பிரதியைப் பதிவிறக்க இயலவில்லை.',
         'Are you sure you want to sign out?': 'நிச்சயமாக வெளியேற விரும்புகிறீர்களா?',
         'Language': 'மொழி',
 

@@ -521,7 +521,13 @@ const PeopleListScreen = ({ route, navigation }) => {
                     )}
                     <View style={styles.infoContainer}>
                         <View style={styles.topRow}>
-                            <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
+                            {/* Name and ID on one line */}
+                            <View style={styles.nameRow}>
+                                <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
+                                {!!(item.text_id || item.textId) && (
+                                    <Text style={styles.textId} numberOfLines={1}>ID: {item.text_id || item.textId}</Text>
+                                )}
+                            </View>
                             <TouchableOpacity
                                 style={[styles.statusBadge, { backgroundColor: (item.Status?.color || Colors.border) + '20' }]}
                                 onPress={() => (selectionMode ? toggleSelected(item.id) : canQuickEdit(item) && setQuickEdit(item))}
@@ -537,9 +543,6 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 )}
                             </TouchableOpacity>
                         </View>
-                        {!!(item.text_id || item.textId) && (
-                            <Text style={styles.textId}>ID: {item.text_id || item.textId}</Text>
-                        )}
                         {item._pending && (
                             <View style={[styles.syncBadge, item._failed && styles.syncBadgeFailed]}>
                                 <Icon name={item._failed ? 'alert-triangle' : 'clock'} size={11} color={item._failed ? Colors.danger : Colors.warning} />
@@ -587,21 +590,20 @@ const PeopleListScreen = ({ route, navigation }) => {
                         )}
                         {!selectionMode && (!!item.mobile || !isAssigned) && (
                             <View style={styles.bottomRow}>
-                                {!!item.mobile ? (
+                                {!isAssigned ? (
+                                    <View style={styles.unassignedBadge}>
+                                        <Text style={styles.unassignedText}>OPEN</Text>
+                                    </View>
+                                ) : <View />}
+                                {!!item.mobile && (
                                     <TouchableOpacity
                                         style={styles.callBtn}
                                         onPress={() => callContact(item)}
                                         hitSlop={HIT_SLOP}
                                         accessibilityLabel={`Call ${item.name}`}
                                     >
-                                        <Icon name="phone" size={16} color={Colors.success} />
-                                        <Text style={styles.callBtnText}>Call</Text>
+                                        <MIcon name="phone" size={22} color={Colors.white} />
                                     </TouchableOpacity>
-                                ) : <View />}
-                                {!isAssigned && (
-                                    <View style={styles.unassignedBadge}>
-                                        <Text style={styles.unassignedText}>OPEN</Text>
-                                    </View>
                                 )}
                             </View>
                         )}
@@ -1307,12 +1309,19 @@ const styles = StyleSheet.create({
     infoContainer: {
         flex: 1,
     },
-    name: {
+    // Name, then the ID right after it on the same line
+    nameRow: {
         flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginRight: 10,
+        marginTop: 6,
+    },
+    name: {
+        flexShrink: 1,
         fontSize: 18,
         fontWeight: '700',
         color: Colors.text,
-        marginRight: 10,
     },
     syncBadge: {
         flexDirection: 'row',
@@ -1339,11 +1348,12 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         marginTop: 12,
     },
-    callBtnText: { fontSize: 14, fontWeight: '700', color: Colors.success, marginLeft: 6 },
     textId: {
+        flexShrink: 0,
+        maxWidth: '45%',
         fontSize: 14,
         color: Colors.textLight,
-        marginBottom: 2,
+        marginLeft: 8,
     },
     statusBadge: {
         flexDirection: 'row',
@@ -1436,13 +1446,15 @@ const styles = StyleSheet.create({
         fontWeight: '800',
         color: Colors.danger,
     },
+    // Round green call button with the phone handset, bottom-right of the card
     callBtn: {
-        flexDirection: 'row',
+        width: 46,
+        height: 46,
+        borderRadius: 23,
         alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-        borderRadius: 20,
-        backgroundColor: Colors.success + '15',
+        justifyContent: 'center',
+        backgroundColor: Colors.success,
+        elevation: 2,
     },
     assignmentBar: {
         backgroundColor: Colors.white,

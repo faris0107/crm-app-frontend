@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { Colors } from '../theme/Colors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
@@ -8,8 +8,6 @@ import CompanyPickerModal from '../components/CompanyPickerModal';
 import { fetchMyCompanies, switchCompany } from '../api/session';
 import { getOutbox, subscribeOutbox } from '../utils/outbox';
 import { LANGUAGES, getLanguage, setLanguage } from '../i18n';
-import { downloadApiFile, shareFile } from '../api/download';
-import { appAlert } from '../components/AppAlert';
 
 const ProfileScreen = ({ navigation }) => {
     const [user, setUser] = useState(null);
@@ -18,30 +16,6 @@ const ProfileScreen = ({ navigation }) => {
     const [companies, setCompanies] = useState([]);
     const [showCompanyPicker, setShowCompanyPicker] = useState(false);
     const [switchingEntityId, setSwitchingEntityId] = useState(undefined);
-    const [backingUp, setBackingUp] = useState(false);
-
-    // Full database backup (system admins). Keep the file somewhere safe, e.g. Google Drive.
-    const handleBackup = async () => {
-        setBackingUp(true);
-        try {
-            const d = new Date();
-            const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-            const fileName = `crm-backup-${stamp}-${d.getHours()}${String(d.getMinutes()).padStart(2, '0')}.ndjson.gz`;
-            const path = await downloadApiFile('/backup/download', fileName, 'application/gzip');
-            appAlert(
-                'Backup saved',
-                `Saved to Downloads as:\n${fileName}\n\nCopy it to Google Drive or your computer so it is safe even if this phone is lost.`,
-                [
-                    { text: 'OK' },
-                    { text: 'Share', onPress: () => shareFile(path, 'application/gzip').catch(() => {}) },
-                ]
-            );
-        } catch (error) {
-            appAlert('Backup failed', error.message || 'Could not download the backup.');
-        } finally {
-            setBackingUp(false);
-        }
-    };
 
     // English / Tamil: redraw every screen in the new language, staying on Profile
     const [language, setLanguageState] = useState(getLanguage());
@@ -202,14 +176,6 @@ const ProfileScreen = ({ navigation }) => {
                             onPress={() => navigation.navigate('ManageStatus')}
                         >
                             <Text style={styles.adminOptionText}>Manage Statuses</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={[styles.adminOption, { flexDirection: 'row', alignItems: 'center' }]}
-                            onPress={handleBackup}
-                            disabled={backingUp}
-                        >
-                            <Text style={[styles.adminOptionText, { flex: 1 }]}>Download Full Backup</Text>
-                            {backingUp && <ActivityIndicator size="small" color={Colors.primary} />}
                         </TouchableOpacity>
                     </View>
                 )}
