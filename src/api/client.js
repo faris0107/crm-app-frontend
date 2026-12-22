@@ -140,5 +140,20 @@ apiClient.interceptors.response.use(
   }
 );
 
-export { refreshTokens };
+/**
+ * Tells the server this phone signed out, so its session can't be used again.
+ * Best effort: signing out on the phone goes ahead even without internet.
+ * The user's other phones stay signed in.
+ */
+const revokeSession = async () => {
+  try {
+    const credentials = await Keychain.getGenericPassword({ service: 'refreshToken' });
+    if (!credentials?.password) return;
+    await axios.post(`${API_BASE_URL}/auth/logout`, { refreshToken: credentials.password }, { timeout: 5000 });
+  } catch (e) {
+    // Offline or server busy: the session still expires on its own
+  }
+};
+
+export { refreshTokens, revokeSession };
 export default apiClient;

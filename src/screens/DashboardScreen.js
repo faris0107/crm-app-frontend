@@ -410,6 +410,12 @@ const DashboardScreen = ({ navigation }) => {
                             )}
                         </>
                     )}
+                    <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('Reports')}>
+                        <View style={[styles.actionIcon, { backgroundColor: '#CCFBF1' }]}>
+                            <Icon name="pie-chart" size={20} color="#0D9488" />
+                        </View>
+                        <Text style={styles.actionText}>Reports</Text>
+                    </TouchableOpacity>
                 </View>
 
                 <Text style={styles.sectionTitle}>{!isCompanyView ? 'System Activity' : 'Recent Contacts'}</Text>

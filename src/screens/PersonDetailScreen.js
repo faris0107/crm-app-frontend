@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput } from 'react-native';
 import { Colors } from '../theme/Colors';
 import apiClient from '../api/client';
 import { SkeletonContactDetail } from '../components/Skeleton';
@@ -14,6 +14,10 @@ import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactS
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
 import { getOutbox, queueUpdate, personWithOutbox, isLocalId, discardOutboxItem } from '../utils/outbox';
 import { appAlert } from '../components/AppAlert';
+import { subscribePersonChanges } from '../utils/personEvents';
+
+const NOTE_MAX_LENGTH = 1000;
+const NOTES_PREVIEW = 3;
 
 const TIMELINE_PREVIEW = 2;
 const UPDATE_TABS = [
@@ -35,6 +39,10 @@ const PersonDetailScreen = ({ route, navigation }) => {
     const [timelineOpen, setTimelineOpen] = useState(false);
     const [statuses, setStatuses] = useState([]);
     const [updateTab, setUpdateTab] = useState('status');
+    const [noteText, setNoteText] = useState('');
+    const [addingNote, setAddingNote] = useState(false);
+    const [deletingNoteId, setDeletingNoteId] = useState(null);
+    const [notesOpen, setNotesOpen] = useState(false);
     // Newest event at the top
     const timeline = React.useMemo(
         () => [...(person?.Timelines || [])].sort(
@@ -101,6 +109,63 @@ const PersonDetailScreen = ({ route, navigation }) => {
         });
         return unsubscribe;
     }, [navigation, personId]);
+
+    // Saved from elsewhere (e.g. the "How did the call go?" question): show it
+    const fetchRef = React.useRef(fetchDetail);
+    fetchRef.current = fetchDetail;
+    useEffect(() => subscribePersonChanges((id) => {
+        if (id === personId) fetchRef.current();
+    }), [personId]);
+
+    // Adds a note to the history (saved on this phone when offline, sent with the next sync)
+    const addNote = async () => {
+        const text = noteText.trim();
+        if (!text) return;
+        setAddingNote(true);
+        try {
+            let offline = isLocalId(personId);
+            if (!offline) {
+                try {
+                    await apiClient.post(`/people/${personId}/notes`, { text }, {
+                        headers: entityId ? { 'X-Company-Context': entityId } : {}
+                    });
+                } catch (error) {
+                    if (!isOfflineError(error)) throw error;
+                    offline = true;
+                }
+            }
+            if (offline) await queueUpdate(personId, { notes: text });
+            setNoteText('');
+            await fetchDetail();
+        } catch (error) {
+            appAlert('Could not add note', error.response?.data?.message || 'Please try again.');
+        } finally {
+            setAddingNote(false);
+        }
+    };
+
+    const deleteNote = (note) => appAlert('Delete note', 'Delete this note? This cannot be undone.', [
+        { text: 'Cancel' },
+        {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: async () => {
+                setDeletingNoteId(note.id);
+                try {
+                    await apiClient.delete(`/people/${personId}/notes/${note.id}`, {
+                        headers: entityId ? { 'X-Company-Context': entityId } : {}
+                    });
+                    await fetchDetail();
+                } catch (error) {
+                    appAlert('Could not delete note', isOfflineError(error)
+                        ? 'No internet connection. Try again when you are online.'
+                        : error.response?.data?.message || 'Please try again.');
+                } finally {
+                    setDeletingNoteId(null);
+                }
+            },
+        },
+    ]);
 
     // The company's statuses, to change the status here (kept on the phone for offline use)
     useEffect(() => {
@@ -319,6 +384,14 @@ const PersonDetailScreen = ({ route, navigation }) => {
         canEdit = isOwner;
     }
 
+    // The history; a contact saved before the history existed (or only on this phone) has just one note
+    const savedNotes = person?.PersonNotes || [];
+    const waitingNote = person?._pending && person?.notes && !String(savedNotes[0]?.text || '').startsWith(person.notes)
+        ? [{ text: person.notes, _legacy: true, _waiting: true }] : [];
+    const notes = savedNotes.length
+        ? [...waitingNote, ...savedNotes]
+        : (person?.notes ? [{ text: person.notes, _legacy: true }] : []);
+
     return (
         <View style={styles.container}>
             <View style={styles.header}>
@@ -346,7 +419,7 @@ const PersonDetailScreen = ({ route, navigation }) => {
                         </View>
                     </View>
                     <View style={styles.actionRow}>
-                        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#E0F2FE' }]} onPress={() => callContact(person)}>
+                        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#E0F2FE' }]} onPress={() => callContact(person, { askResult: canEdit && !person?.is_deleted && !isLocalId(personId) })}>
                             <Icon name="phone" size={18} color="#0369A1" />
                             <Text style={[styles.actionBtnText, { color: '#0369A1' }]}>Call</Text>
                         </TouchableOpacity>
@@ -544,6 +617,7 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     <Text style={styles.sectionTitle}>Information</Text>
                     <View style={styles.infoCard}>
                         <InfoItem label="Assigned To" value={person?.Assignee?.name || 'Unassigned'} />
+                        <InfoItem label="Lead Source" value={person?.LeadSource?.name || 'Not set'} />
                         <InfoItem label="Tags" value={renderTags()} />
                         <InfoItem label="Referred By" value={person?.referred_by || 'N/A'} />
                         <InfoItem
@@ -564,12 +638,73 @@ const PersonDetailScreen = ({ route, navigation }) => {
                     </View>
                 </View>
 
+                {/* Notes history, newest first */}
                 <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Notes</Text>
-                    <View style={styles.infoCard}>
-                        <Text style={person?.notes ? styles.notesText : styles.emptyText}>
-                            {person?.notes || 'No notes added'}
-                        </Text>
+                    <View style={styles.timelineHeader}>
+                        <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>Notes</Text>
+                        {notes.length > 0 && (
+                            <Text style={styles.timelineCount}>{notes.length} {notes.length === 1 ? 'note' : 'notes'}</Text>
+                        )}
+                    </View>
+                    <View style={[styles.infoCard, { marginTop: 12 }]}>
+                        {canEdit && !person?.is_deleted && (
+                            <View style={styles.noteInputRow}>
+                                <TextInput
+                                    style={styles.noteInput}
+                                    placeholder="Write a note..."
+                                    placeholderTextColor={Colors.textLight}
+                                    value={noteText}
+                                    onChangeText={setNoteText}
+                                    maxLength={NOTE_MAX_LENGTH}
+                                    multiline
+                                />
+                                <TouchableOpacity
+                                    style={[styles.noteAddBtn, (!noteText.trim() || addingNote) && { opacity: 0.5 }]}
+                                    onPress={addNote}
+                                    disabled={!noteText.trim() || addingNote}
+                                    accessibilityLabel="Add note"
+                                >
+                                    {addingNote
+                                        ? <ActivityIndicator size="small" color={Colors.white} />
+                                        : <Icon name="send" size={18} color={Colors.white} />}
+                                </TouchableOpacity>
+                            </View>
+                        )}
+                        {notes.length === 0 && <Text style={styles.emptyText}>No notes added</Text>}
+                        {(notesOpen ? notes : notes.slice(0, NOTES_PREVIEW)).map((note, index) => {
+                            const mine = note.user_id && String(note.user_id) === String(currentUser?.id);
+                            const canDelete = !!note.id && !note._legacy && (mine || isAdmin || isSuperAdmin);
+                            return (
+                                <View key={note.id || index} style={[styles.noteItem, index === 0 && { borderTopWidth: 0 }]}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.notesText}>{note.text}</Text>
+                                        {note._waiting && <Text style={styles.noteMeta}>Waiting to sync</Text>}
+                                        {!note._legacy && (
+                                            <Text style={styles.noteMeta}>
+                                                {formatDate(note.createdAt || note.created_at)} • {note.User?.name || 'Unknown'}
+                                            </Text>
+                                        )}
+                                    </View>
+                                    {canDelete && (
+                                        deletingNoteId === note.id
+                                            ? <ActivityIndicator size="small" color={Colors.danger} style={{ padding: 6 }} />
+                                            : (
+                                                <TouchableOpacity onPress={() => deleteNote(note)} style={{ padding: 6 }} accessibilityLabel="Delete note">
+                                                    <Icon name="trash-2" size={15} color={Colors.textLight} />
+                                                </TouchableOpacity>
+                                            )
+                                    )}
+                                </View>
+                            );
+                        })}
+                        {notes.length > NOTES_PREVIEW && (
+                            <TouchableOpacity style={styles.timelineToggle} onPress={() => setNotesOpen(o => !o)}>
+                                <Text style={styles.timelineToggleText}>
+                                    {notesOpen ? 'Show less' : `View all ${notes.length} notes`}
+                                </Text>
+                                <Icon name={notesOpen ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.primary} />
+                            </TouchableOpacity>
+                        )}
                     </View>
                 </View>
 
@@ -780,6 +915,20 @@ const styles = StyleSheet.create({
         textAlign: 'right',
         marginLeft: 12,
     },
+    noteInputRow: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 8 },
+    noteInput: {
+        flex: 1, minHeight: 44, maxHeight: 120, backgroundColor: Colors.background, borderRadius: 12,
+        paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: Colors.text, textAlignVertical: 'top',
+    },
+    noteAddBtn: {
+        width: 44, height: 44, borderRadius: 22, backgroundColor: Colors.primary,
+        alignItems: 'center', justifyContent: 'center', marginLeft: 8,
+    },
+    noteItem: {
+        flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10,
+        borderTopWidth: 1, borderTopColor: Colors.border,
+    },
+    noteMeta: { fontSize: 12, color: Colors.textLight, marginTop: 4 },
     notesText: {
         color: Colors.text,
         fontSize: 14,

@@ -6,6 +6,7 @@ import * as Keychain from 'react-native-keychain';
 import AppConfirmModal from '../components/AppConfirmModal';
 import CompanyPickerModal from '../components/CompanyPickerModal';
 import { fetchMyCompanies, switchCompany } from '../api/session';
+import { revokeSession } from '../api/client';
 import { getOutbox, subscribeOutbox } from '../utils/outbox';
 import { LANGUAGES, getLanguage, setLanguage } from '../i18n';
 
@@ -80,6 +81,7 @@ const ProfileScreen = ({ navigation }) => {
             onCancel: () => setModalConfig(prev => ({ ...prev, visible: false })),
             onConfirm: async () => {
                 setModalConfig(prev => ({ ...prev, visible: false }));
+                await revokeSession();
                 // Clear Secure KeyStore/Keychain
                 await Keychain.resetGenericPassword({ service: 'accessToken' });
                 await Keychain.resetGenericPassword({ service: 'refreshToken' });
@@ -177,6 +179,9 @@ const ProfileScreen = ({ navigation }) => {
                         >
                             <Text style={styles.adminOptionText}>Manage Statuses</Text>
                         </TouchableOpacity>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageLeadSources')}>
+                            <Text style={styles.adminOptionText}>Manage Lead Sources</Text>
+                        </TouchableOpacity>
                     </View>
                 )}
 
@@ -194,6 +199,9 @@ const ProfileScreen = ({ navigation }) => {
                             onPress={() => navigation.navigate('ManageStatus')}
                         >
                             <Text style={styles.adminOptionText}>Manage Statuses</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageLeadSources')}>
+                            <Text style={styles.adminOptionText}>Manage Lead Sources</Text>
                         </TouchableOpacity>
                     </View>
                 )}

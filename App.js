@@ -10,6 +10,10 @@ import ProfileScreen from './src/screens/ProfileScreen';
 import OfflineBanner from './src/components/OfflineBanner';
 import SyncManager from './src/components/SyncManager';
 import SyncQueueScreen from './src/screens/SyncQueueScreen';
+import CallResultPrompt from './src/components/CallResultPrompt';
+import PhoneContactsScreen from './src/screens/PhoneContactsScreen';
+import ManageLeadSourcesScreen from './src/screens/ManageLeadSourcesScreen';
+import ReportsScreen from './src/screens/ReportsScreen';
 import ErrorScreen from './src/screens/ErrorScreen';
 import CompanyListScreen from './src/screens/CompanyListScreen';
 import AddCompanyScreen from './src/screens/AddCompanyScreen';
@@ -82,6 +86,7 @@ const App = () => {
             <OfflineBanner />
             <AppAlertHost />
             <SyncManager />
+            <CallResultPrompt />
             <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false }}>
                 <Stack.Screen name="Login" component={LoginScreen} />
                 <Stack.Screen name="Dashboard" component={DashboardScreen} />
@@ -104,6 +109,9 @@ const App = () => {
                 <Stack.Screen name="RestoreUser" component={RestoreUserScreen} />
                 <Stack.Screen name="TeamPerformance" component={TeamPerformanceScreen} />
                 <Stack.Screen name="SyncQueue" component={SyncQueueScreen} />
+                <Stack.Screen name="PhoneContacts" component={PhoneContactsScreen} />
+                <Stack.Screen name="ManageLeadSources" component={ManageLeadSourcesScreen} />
+                <Stack.Screen name="Reports" component={ReportsScreen} />
             </Stack.Navigator>
         </NavigationContainer>
         </SafeAreaView>

@@ -1,5 +1,6 @@
 import { Linking } from 'react-native';
 import { appAlert } from '../components/AppAlert';
+import { markCallStarted } from './callTracker';
 
 /**
  * Phone number in international form without "+", as WhatsApp needs it.
@@ -16,9 +17,14 @@ export const internationalNumber = (mobile, countryCode = '+91') => {
 
 const noNumber = () => appAlert('No mobile number', 'This contact has no mobile number saved.');
 
-export const callContact = (person) => {
+/**
+ * Opens the phone's dialer. With askResult, the app asks "how did the call go?"
+ * when the person comes back (only for someone allowed to update this contact).
+ */
+export const callContact = (person, { askResult = false } = {}) => {
     if (!person?.mobile) return noNumber();
     Linking.openURL(`tel:${String(person.mobile).replace(/[^\d+]/g, '')}`)
+        .then(() => { if (askResult) markCallStarted(person); })
         .catch(() => appAlert('Cannot call', 'This phone cannot make calls.'));
 };
 

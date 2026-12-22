@@ -92,3 +92,24 @@ export const splitStoredMobile = (stored, fallbackIso = 'IN') => {
         return { iso: fallbackIso, national: value.replace(/\D/g, '') };
     }
 };
+
+/**
+ * A number from the phone's contacts ('098765 43210', '+91 98765-43210') in the saved form.
+ * Numbers without a country code are read as numbers of defaultIso.
+ * Returns { e164, callingCode, mobile } or null when it isn't a valid number.
+ */
+export const phoneBookNumber = (raw, defaultIso = 'IN') => {
+    const text = String(raw || '').trim().replace(/^00/, '+');
+    if (!text.replace(/\D/g, '')) return null;
+    try {
+        const number = text.startsWith('+') ? util.parse(text) : util.parse(text, defaultIso);
+        if (!util.isValidNumber(number)) return null;
+        return {
+            e164: util.format(number, PhoneNumberFormat.E164),
+            callingCode: `+${number.getCountryCode()}`,
+            mobile: MOBILE_TYPES.includes(util.getNumberType(number)),
+        };
+    } catch (e) {
+        return null;
+    }
+};

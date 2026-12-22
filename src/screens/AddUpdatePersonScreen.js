@@ -85,6 +85,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         tags: parseTags(person?.tags),
         assigned_to: person?.assigned_to || parentStaff?.id || '',
         referred_by: person?.referred_by || '',
+        lead_source_id: person?.lead_source_id || '',
         notes: person?.notes || '',
         country: person?.country || '',
         state: person?.state || '',
@@ -117,6 +118,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
     );
 
     const [statuses, setStatuses] = useState([]);
+    const [leadSources, setLeadSources] = useState([]);
     const [allUsers, setAllUsers] = useState([]);
     const [allAdmins, setAllAdmins] = useState([]);
     const [allL1, setAllL1] = useState([]);
@@ -176,6 +178,16 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
             withOfflineCopy('form:used-values', () =>
                 apiClient.get('/people/filter-options', contextId ? { headers: { 'X-Company-Context': contextId } } : {}))
                 .then(data => setUsedValues(prev => ({ ...prev, ...data })))
+                .catch(() => {});
+
+            withOfflineCopy('form:lead-sources', () =>
+                apiClient.get('/lead-sources', contextId ? { headers: { 'X-Company-Context': contextId } } : {}))
+                .then(list => {
+                    const active = list || [];
+                    // A source switched off later still shows on the contacts that have it
+                    const current = person?.LeadSource;
+                    setLeadSources(current && !active.some(s => s.id === current.id) ? [...active, current] : active);
+                })
                 .catch(() => {});
 
             const [statusList, userList] = await Promise.all([
@@ -270,6 +282,7 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                         status_id: form.status_id || null,
                         assigned_to: form.assigned_to || null,
                         referred_by: form.referred_by || null,
+                        lead_source_id: form.lead_source_id || null,
                         notes: form.notes.trim() || null,
                         country: form.country.trim() || null,
                         state: form.state.trim() || null,
@@ -279,6 +292,8 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                         call_status: form.call_status.trim() || null,
                         message_status: form.message_status.trim() || null,
                     };
+                // On edit, notes are added in the contact's notes history instead
+                if (isEdit) delete payload.notes;
                 await submit(payload);
             }
         });
@@ -292,7 +307,12 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
     const displayFor = (payload) => {
         const s = statuses.find(st => st.id === payload.status_id);
         const a = allUsers.find(u => u.id === payload.assigned_to);
-        return { Status: s ? { name: s.name, color: s.color } : null, Assignee: a ? { name: a.name } : null };
+        const src = leadSources.find(ls => ls.id === payload.lead_source_id);
+        return {
+            Status: s ? { name: s.name, color: s.color } : null,
+            Assignee: a ? { name: a.name } : null,
+            LeadSource: src ? { id: src.id, name: src.name } : null,
+        };
     };
 
     /** No internet: keep the change on the phone and send it later */
@@ -836,6 +856,26 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     error={errors.referred_by}
                 />
 
+                {leadSources.length > 0 && (
+                    <>
+                        <Text style={styles.label}>Lead Source</Text>
+                        <View style={styles.followUpChips}>
+                            {leadSources.map(s => {
+                                const active = form.lead_source_id === s.id;
+                                return (
+                                    <TouchableOpacity
+                                        key={s.id}
+                                        style={[styles.followUpChip, active && styles.followUpChipActive]}
+                                        onPress={() => setField('lead_source_id', active ? '' : s.id)}
+                                    >
+                                        <Text style={[styles.followUpChipText, active && { color: Colors.white }]}>{s.name}</Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                    </>
+                )}
+
                 <View style={styles.divider} />
                 <Text style={styles.sectionHeading}>Location</Text>
 
@@ -872,8 +912,9 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     autoCapitalize="words"
                 />
 
-                <View style={styles.divider} />
+                {!isEdit && <View style={styles.divider} />}
 
+                {!isEdit && (
                 <AppInput
                     label="Notes"
                     value={form.notes}
@@ -884,7 +925,8 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     maxLength={NOTES_MAX_LENGTH}
                     autoCapitalize="sentences"
                 />
-                <Text style={styles.charCount}>{form.notes.length}/{NOTES_MAX_LENGTH}</Text>
+                )}
+                {!isEdit && <Text style={styles.charCount}>{form.notes.length}/{NOTES_MAX_LENGTH}</Text>}
 
                 <View style={{ height: 40 }} />
 

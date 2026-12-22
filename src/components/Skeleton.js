@@ -8,7 +8,7 @@ import { Colors } from '../theme/Colors';
  */
 const PulseContext = createContext(null);
 
-const SkeletonGroup = ({ children, style }) => {
+export const SkeletonGroup = ({ children, style }) => {
     const pulse = useRef(new Animated.Value(0.45)).current;
     useEffect(() => {
         const loop = Animated.loop(

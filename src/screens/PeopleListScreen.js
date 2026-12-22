@@ -13,6 +13,7 @@ import { callContact } from '../utils/contactActions';
 import { todayLocal, followUpInfo, FOLLOW_UP_COLORS } from '../utils/dates';
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
 import { getOutbox, queueUpdate, applyOutbox, subscribeOutbox, isLocalId } from '../utils/outbox';
+import { subscribePersonChanges } from '../utils/personEvents';
 
 // Adds changes saved offline to a page of contacts (new ones only on the first page)
 const withOutbox = async (people, firstPage) => {
@@ -66,7 +67,10 @@ const PeopleListScreen = ({ route, navigation }) => {
         city: null,
         area: null,
         tag: null,
+        leadSourceId: null, // a lead source's id, or 'none' for contacts without one
     });
+    const [leadSources, setLeadSources] = useState([]);
+    const [showAddMenu, setShowAddMenu] = useState(false);
     const [showFilters, setShowFilters] = useState(filterType === 'followups' || filterType === 'my_followups');
     const [statuses, setStatuses] = useState([]);
     const [filterOptions, setFilterOptions] = useState({ countries: [], states: [], cities: [], areas: [], tags: [] });
@@ -157,6 +161,11 @@ const PeopleListScreen = ({ route, navigation }) => {
     // After offline changes sync (or are saved), show the latest
     const fetchRef = useRef(null);
     useEffect(() => subscribeOutbox(() => fetchRef.current && fetchRef.current(1, true)), []);
+    // A contact changed elsewhere (call result, detail page): show it here too
+    useEffect(() => subscribePersonChanges((personId, changes, display) => {
+        if (!personId) { fetchRef.current && fetchRef.current(1, true); return; }
+        setPeople(prev => prev.map(p => (p.id === personId ? { ...p, ...changes, ...display } : p)));
+    }), []);
 
     // Query string for the current filters; shared by the list and the Excel export
     const buildQuery = (userData, cleanActiveComp) => {
@@ -170,6 +179,7 @@ const PeopleListScreen = ({ route, navigation }) => {
         if (selectedFilters.city) params.push(`city=${encodeURIComponent(selectedFilters.city)}`);
         if (selectedFilters.area) params.push(`area=${encodeURIComponent(selectedFilters.area)}`);
         if (selectedFilters.tag) params.push(`tag=${encodeURIComponent(selectedFilters.tag)}`);
+        if (selectedFilters.leadSourceId) params.push(`lead_source_id=${selectedFilters.leadSourceId}`);
         params.push(`today=${todayLocal()}`);
 
         const globalSuper = !userData.entity_id && !cleanActiveComp;
@@ -190,7 +200,7 @@ const PeopleListScreen = ({ route, navigation }) => {
     const isDefaultView = () =>
         !debouncedSearch && !parentStaff && !selectedFilters.statusId && !selectedFilters.showDeleted &&
         !selectedFilters.followUp && !selectedFilters.country && !selectedFilters.state && !selectedFilters.city && !selectedFilters.area && !selectedFilters.tag &&
-        !selectedFilters.companyId && selectedFilters.assignment === 'all';
+        !selectedFilters.leadSourceId && !selectedFilters.companyId && selectedFilters.assignment === 'all';
 
     const fetchPeople = async (pageNumber = 1, isRefreshing = false) => {
         if (pageNumber > 1) setLoadingMore(true);
@@ -325,6 +335,9 @@ const PeopleListScreen = ({ route, navigation }) => {
         apiClient.get('/people/filter-options', { headers })
             .then(res => setFilterOptions(res.data))
             .catch(() => {});
+        apiClient.get('/lead-sources', { headers })
+            .then(res => setLeadSources(res.data || []))
+            .catch(() => setLeadSources([]));
     }, [showFilters, selectedFilters.companyId, parentStaff, activeCompanyId]);
 
     const onRefresh = () => {
@@ -592,7 +605,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                             {!selectionMode && !!item.mobile && (
                                 <TouchableOpacity
                                     style={styles.callBtn}
-                                    onPress={() => callContact(item)}
+                                    onPress={() => callContact(item, { askResult: canQuickEdit(item) && !isLocalId(item.id) })}
                                     hitSlop={HIT_SLOP}
                                     accessibilityLabel={`Call ${item.name}`}
                                 >
@@ -618,7 +631,7 @@ const PeopleListScreen = ({ route, navigation }) => {
     );
 
     // Filters behind the filter icon (the badge); assignment is always on screen
-    const hiddenFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.country, selectedFilters.state, selectedFilters.city, selectedFilters.area, selectedFilters.tag]
+    const hiddenFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.country, selectedFilters.state, selectedFilters.city, selectedFilters.area, selectedFilters.tag, selectedFilters.leadSourceId]
         .filter(Boolean).length;
     const activeFilterCount = hiddenFilterCount + (selectedFilters.assignment !== 'all' ? 1 : 0);
 
@@ -690,7 +703,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                         </TouchableOpacity>
                         {(!currentUser?.entity_id ? !!activeCompanyId : true) && (
                             <TouchableOpacity
-                                onPress={() => navigation.navigate('AddUpdatePerson', { parentStaff })}
+                                onPress={() => setShowAddMenu(true)}
                                 style={styles.addButton}
                                 hitSlop={HIT_SLOP}
                                 accessibilityLabel="Add new contact"
@@ -797,6 +810,16 @@ const PeopleListScreen = ({ route, navigation }) => {
                         ))}
                     </ScrollView>
 
+                    {/* Lead source */}
+                    {leadSources.length > 0 && (!isGlobalSuper || selectedFilters.companyId) && (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                            {chip('Any source', !selectedFilters.leadSourceId, () => setSelectedFilters(prev => ({ ...prev, leadSourceId: null })), 'src-any')}
+                            {leadSources.map(s => chip(s.name, selectedFilters.leadSourceId === s.id,
+                                () => setSelectedFilters(prev => ({ ...prev, leadSourceId: s.id })), `src-${s.id}`))}
+                            {chip('No source', selectedFilters.leadSourceId === 'none', () => setSelectedFilters(prev => ({ ...prev, leadSourceId: 'none' })), 'src-none')}
+                        </ScrollView>
+                    )}
+
                     {/* Country / State / City / Area / Tag pickers */}
                     {!isGlobalSuper || selectedFilters.companyId ? (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
@@ -825,7 +848,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 );
                             })}
                             {activeFilterCount > 0 && chip('Clear all', false, () => setSelectedFilters(prev => ({
-                                ...prev, statusId: null, followUp: null, country: null, state: null, city: null, area: null, tag: null, assignment: 'all'
+                                ...prev, statusId: null, followUp: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null, assignment: 'all'
                             })))}
                         </ScrollView>
                     ) : null}
@@ -833,9 +856,9 @@ const PeopleListScreen = ({ route, navigation }) => {
                     {/* Hierarchy Filters (Only for Global Admins) */}
                     {!parentStaff && isGlobalSuper && (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                            {chip('All Companies', !selectedFilters.companyId, () => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null })))}
+                            {chip('All Companies', !selectedFilters.companyId, () => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null })))}
                             {companies.map(c => chip(c.name, selectedFilters.companyId === c.id,
-                                () => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null })), c.id))}
+                                () => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null })), c.id))}
                         </ScrollView>
                     )}
 
@@ -1038,6 +1061,40 @@ const PeopleListScreen = ({ route, navigation }) => {
                         )}
                     </View>
                 </View>
+            </Modal>
+
+            {/* Add: type one, or pick from the phone's contacts */}
+            <Modal visible={showAddMenu} transparent animationType="slide" onRequestClose={() => setShowAddMenu(false)}>
+                <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowAddMenu(false)}>
+                    <View style={styles.excelModalContent} onStartShouldSetResponder={() => true}>
+                        <View style={styles.modalHeader}>
+                            <Text style={styles.modalTitle}>Add Contact</Text>
+                            <TouchableOpacity onPress={() => setShowAddMenu(false)}>
+                                <Icon name="x" size={24} color={Colors.text} />
+                            </TouchableOpacity>
+                        </View>
+                        <TouchableOpacity
+                            style={[styles.modalBtn, { backgroundColor: Colors.primary + '12' }]}
+                            onPress={() => { setShowAddMenu(false); navigation.navigate('AddUpdatePerson', { parentStaff }); }}
+                        >
+                            <View style={styles.modalBtnIcon}><Icon name="user-plus" size={20} color={Colors.primary} /></View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.modalBtnTitle, { color: Colors.primary }]}>New contact</Text>
+                                <Text style={styles.modalBtnSub}>Type the details of one person</Text>
+                            </View>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.modalBtn, { backgroundColor: Colors.success + '12' }]}
+                            onPress={() => { setShowAddMenu(false); navigation.navigate('PhoneContacts'); }}
+                        >
+                            <View style={styles.modalBtnIcon}><Icon name="smartphone" size={20} color={Colors.success} /></View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.modalBtnTitle, { color: Colors.success }]}>From phone contacts</Text>
+                                <Text style={styles.modalBtnSub}>Pick many people and add them in one go</Text>
+                            </View>
+                        </TouchableOpacity>
+                    </View>
+                </TouchableOpacity>
             </Modal>
 
             {/* Excel Actions Modal */}
