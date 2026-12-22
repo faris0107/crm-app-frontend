@@ -1,3 +1,4 @@
+import notifee from '@notifee/react-native';
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
@@ -87,10 +88,13 @@ const endSession = async () => {
       await AsyncStorage.multiGet(['activeCompanyId', 'activeCompanyName', 'user']);
     const userId = userJson ? JSON.parse(userJson)?.id : null;
     // Changes made offline are kept: they are sent after signing in again
-    const [[, outbox], [, language]] = await AsyncStorage.multiGet(['outbox:v1', 'appLanguage']);
+    const [[, outbox], [, language], [, reminderTime]] = await AsyncStorage.multiGet(['outbox:v1', 'appLanguage', 'reminderTime']);
     await AsyncStorage.clear();
     if (outbox) await AsyncStorage.setItem('outbox:v1', outbox);
     if (language) await AsyncStorage.setItem('appLanguage', language);
+    if (reminderTime) await AsyncStorage.setItem('reminderTime', reminderTime);
+    // No follow-up reminders for a signed-out account
+    notifee.cancelAllNotifications().catch(() => {});
     if (companyId && userId) {
       await AsyncStorage.setItem('resumeCompany', JSON.stringify({ userId, companyId, companyName }));
     }

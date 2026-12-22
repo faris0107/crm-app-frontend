@@ -11,6 +11,12 @@ import OfflineBanner from './src/components/OfflineBanner';
 import SyncManager from './src/components/SyncManager';
 import SyncQueueScreen from './src/screens/SyncQueueScreen';
 import CallResultPrompt from './src/components/CallResultPrompt';
+import ReminderManager from './src/components/ReminderManager';
+import WhatsAppTemplateHost from './src/components/WhatsAppTemplateHost';
+import ActivityScreen from './src/screens/ActivityScreen';
+import ManageTemplatesScreen from './src/screens/ManageTemplatesScreen';
+import ManageCustomFieldsScreen from './src/screens/ManageCustomFieldsScreen';
+import { consumeOpeningNotification } from './src/utils/reminders';
 import PhoneContactsScreen from './src/screens/PhoneContactsScreen';
 import ManageLeadSourcesScreen from './src/screens/ManageLeadSourcesScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
@@ -81,12 +87,16 @@ const App = () => {
             ref={navigationRef}
             onReady={() => {
                 BootSplash.hide({ fade: true });
+                // Opened by pressing a follow-up reminder: go to it
+                consumeOpeningNotification();
             }}
         >
             <OfflineBanner />
             <AppAlertHost />
             <SyncManager />
             <CallResultPrompt />
+            <ReminderManager />
+            <WhatsAppTemplateHost />
             <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false }}>
                 <Stack.Screen name="Login" component={LoginScreen} />
                 <Stack.Screen name="Dashboard" component={DashboardScreen} />
@@ -112,6 +122,9 @@ const App = () => {
                 <Stack.Screen name="PhoneContacts" component={PhoneContactsScreen} />
                 <Stack.Screen name="ManageLeadSources" component={ManageLeadSourcesScreen} />
                 <Stack.Screen name="Reports" component={ReportsScreen} />
+                <Stack.Screen name="Activity" component={ActivityScreen} />
+                <Stack.Screen name="ManageTemplates" component={ManageTemplatesScreen} />
+                <Stack.Screen name="ManageCustomFields" component={ManageCustomFieldsScreen} />
             </Stack.Navigator>
         </NavigationContainer>
         </SafeAreaView>

@@ -63,3 +63,27 @@ export const FOLLOW_UP_PRESETS = [
     { label: 'Next week', days: 7 },
     { label: 'In 2 weeks', days: 14 },
 ];
+
+// ---- Follow-up time ("HH:MM", 24-hour) ----
+export const TIME_24H = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** '15:30' -> '3:30 PM' */
+export const formatTime = (value) => {
+    if (!TIME_24H.test(value || '')) return '';
+    const [h, m] = value.split(':').map(Number);
+    return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+
+/** A local date + time as a Date ('2026-12-24', '10:30') */
+export const localDateTime = (date, time) => {
+    const [y, mo, d] = String(date).slice(0, 10).split('-').map(Number);
+    const [h, mi] = String(time || '00:00').split(':').map(Number);
+    return new Date(y, mo - 1, d, h, mi, 0, 0);
+};
+
+// Quick follow-up times
+export const FOLLOW_UP_TIMES = [
+    { label: 'Morning', value: '10:00' },
+    { label: 'Afternoon', value: '14:00' },
+    { label: 'Evening', value: '18:00' },
+];

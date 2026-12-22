@@ -11,6 +11,7 @@ import { SkeletonDashboard } from '../components/Skeleton';
 import { fetchMyCompanies, switchCompany } from '../api/session';
 import { todayLocal } from '../utils/dates';
 import { saveOffline, loadOffline, isOfflineError } from '../utils/offlineCache';
+import { refreshReminders } from '../utils/reminders';
 
 const DashboardScreen = ({ navigation }) => {
     const [user, setUser] = useState(null);
@@ -132,6 +133,8 @@ const DashboardScreen = ({ navigation }) => {
     useEffect(() => {
         const unsubscribe = navigation.addListener('focus', () => {
             loadData();
+            // Also right after signing in or switching company
+            refreshReminders();
         });
         return unsubscribe;
     }, [navigation]);
@@ -409,6 +412,14 @@ const DashboardScreen = ({ navigation }) => {
                                 </>
                             )}
                         </>
+                    )}
+                    {isCompanyView && (
+                        <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('Activity')}>
+                            <View style={[styles.actionIcon, { backgroundColor: '#FEF3C7' }]}>
+                                <Icon name="activity" size={20} color="#D97706" />
+                            </View>
+                            <Text style={styles.actionText}>{user?.role === 'L2' ? 'My Activity' : 'Daily Activity'}</Text>
+                        </TouchableOpacity>
                     )}
                     <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('Reports')}>
                         <View style={[styles.actionIcon, { backgroundColor: '#CCFBF1' }]}>

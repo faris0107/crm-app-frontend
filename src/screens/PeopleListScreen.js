@@ -10,7 +10,7 @@ import { Colors } from '../theme/Colors';
 import { normalize } from '../theme/Scaling';
 import { downloadApiFile, shareFile, XLSX_MIME } from '../api/download';
 import { callContact } from '../utils/contactActions';
-import { todayLocal, followUpInfo, FOLLOW_UP_COLORS } from '../utils/dates';
+import { todayLocal, followUpInfo, FOLLOW_UP_COLORS, formatTime } from '../utils/dates';
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
 import { getOutbox, queueUpdate, applyOutbox, subscribeOutbox, isLocalId } from '../utils/outbox';
 import { subscribePersonChanges } from '../utils/personEvents';
@@ -68,8 +68,10 @@ const PeopleListScreen = ({ route, navigation }) => {
         area: null,
         tag: null,
         leadSourceId: null, // a lead source's id, or 'none' for contacts without one
+        custom: {}, // the company's choice fields: { [field id]: value }
     });
     const [leadSources, setLeadSources] = useState([]);
+    const [choiceFields, setChoiceFields] = useState([]); // the company's "choice" fields, as filters
     const [showAddMenu, setShowAddMenu] = useState(false);
     const [showFilters, setShowFilters] = useState(filterType === 'followups' || filterType === 'my_followups');
     const [statuses, setStatuses] = useState([]);
@@ -180,6 +182,9 @@ const PeopleListScreen = ({ route, navigation }) => {
         if (selectedFilters.area) params.push(`area=${encodeURIComponent(selectedFilters.area)}`);
         if (selectedFilters.tag) params.push(`tag=${encodeURIComponent(selectedFilters.tag)}`);
         if (selectedFilters.leadSourceId) params.push(`lead_source_id=${selectedFilters.leadSourceId}`);
+        Object.entries(selectedFilters.custom || {}).forEach(([id, value]) => {
+            if (value) params.push(`cf_${id}=${encodeURIComponent(value)}`);
+        });
         params.push(`today=${todayLocal()}`);
 
         const globalSuper = !userData.entity_id && !cleanActiveComp;
@@ -200,7 +205,7 @@ const PeopleListScreen = ({ route, navigation }) => {
     const isDefaultView = () =>
         !debouncedSearch && !parentStaff && !selectedFilters.statusId && !selectedFilters.showDeleted &&
         !selectedFilters.followUp && !selectedFilters.country && !selectedFilters.state && !selectedFilters.city && !selectedFilters.area && !selectedFilters.tag &&
-        !selectedFilters.leadSourceId && !selectedFilters.companyId && selectedFilters.assignment === 'all';
+        !selectedFilters.leadSourceId && !Object.keys(selectedFilters.custom || {}).length && !selectedFilters.companyId && selectedFilters.assignment === 'all';
 
     const fetchPeople = async (pageNumber = 1, isRefreshing = false) => {
         if (pageNumber > 1) setLoadingMore(true);
@@ -338,6 +343,9 @@ const PeopleListScreen = ({ route, navigation }) => {
         apiClient.get('/lead-sources', { headers })
             .then(res => setLeadSources(res.data || []))
             .catch(() => setLeadSources([]));
+        apiClient.get('/custom-fields', { headers, skipErrorScreen: true })
+            .then(res => setChoiceFields((res.data || []).filter(cf => cf.type === 'choice' && cf.options?.length)))
+            .catch(() => setChoiceFields([]));
     }, [showFilters, selectedFilters.companyId, parentStaff, activeCompanyId]);
 
     const onRefresh = () => {
@@ -578,7 +586,9 @@ const PeopleListScreen = ({ route, navigation }) => {
                                         {followUp && (
                                             <View style={[styles.followUpBadge, { backgroundColor: FOLLOW_UP_COLORS[followUp.tone] + '15' }]}>
                                                 <Icon name="calendar" size={11} color={FOLLOW_UP_COLORS[followUp.tone]} />
-                                                <Text style={[styles.followUpText, { color: FOLLOW_UP_COLORS[followUp.tone] }]}>{followUp.label}</Text>
+                                                <Text style={[styles.followUpText, { color: FOLLOW_UP_COLORS[followUp.tone] }]}>
+                                                    {followUp.label}{item.follow_up_time ? ' · ' : ''}{item.follow_up_time ? formatTime(item.follow_up_time) : ''}
+                                                </Text>
                                             </View>
                                         )}
                                         {!!item.call_status && (
@@ -632,7 +642,7 @@ const PeopleListScreen = ({ route, navigation }) => {
 
     // Filters behind the filter icon (the badge); assignment is always on screen
     const hiddenFilterCount = [selectedFilters.statusId, selectedFilters.followUp, selectedFilters.country, selectedFilters.state, selectedFilters.city, selectedFilters.area, selectedFilters.tag, selectedFilters.leadSourceId]
-        .filter(Boolean).length;
+        .filter(Boolean).length + Object.values(selectedFilters.custom || {}).filter(Boolean).length;
     const activeFilterCount = hiddenFilterCount + (selectedFilters.assignment !== 'all' ? 1 : 0);
 
     const optionList = optionPicker === 'country' ? (filterOptions.countries || [])
@@ -820,6 +830,22 @@ const PeopleListScreen = ({ route, navigation }) => {
                         </ScrollView>
                     )}
 
+                    {/* The company's choice fields (e.g. Course interested) */}
+                    {(!isGlobalSuper || selectedFilters.companyId) && choiceFields.map(field => {
+                        const current = selectedFilters.custom?.[field.id];
+                        const setValue = (value) => setSelectedFilters(prev => {
+                            const custom = { ...(prev.custom || {}) };
+                            if (value) custom[field.id] = value; else delete custom[field.id];
+                            return { ...prev, custom };
+                        });
+                        return (
+                            <ScrollView key={field.id} horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                                {chip(`Any ${field.label}`, !current, () => setValue(null), `cf-any-${field.id}`)}
+                                {field.options.map(option => chip(option, current === option, () => setValue(option), `cf-${field.id}-${option}`))}
+                            </ScrollView>
+                        );
+                    })}
+
                     {/* Country / State / City / Area / Tag pickers */}
                     {!isGlobalSuper || selectedFilters.companyId ? (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
@@ -848,7 +874,7 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 );
                             })}
                             {activeFilterCount > 0 && chip('Clear all', false, () => setSelectedFilters(prev => ({
-                                ...prev, statusId: null, followUp: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null, assignment: 'all'
+                                ...prev, statusId: null, followUp: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null, custom: {}, assignment: 'all'
                             })))}
                         </ScrollView>
                     ) : null}
@@ -856,9 +882,9 @@ const PeopleListScreen = ({ route, navigation }) => {
                     {/* Hierarchy Filters (Only for Global Admins) */}
                     {!parentStaff && isGlobalSuper && (
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                            {chip('All Companies', !selectedFilters.companyId, () => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null })))}
+                            {chip('All Companies', !selectedFilters.companyId, () => setSelectedFilters(prev => ({ ...prev, companyId: null, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null, custom: {} })))}
                             {companies.map(c => chip(c.name, selectedFilters.companyId === c.id,
-                                () => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null })), c.id))}
+                                () => setSelectedFilters(prev => ({ ...prev, companyId: c.id, adminId: null, l1Id: null, l2Id: null, country: null, state: null, city: null, area: null, tag: null, leadSourceId: null, custom: {} })), c.id))}
                         </ScrollView>
                     )}
 

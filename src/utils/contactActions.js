@@ -1,6 +1,12 @@
 import { Linking } from 'react-native';
 import { appAlert } from '../components/AppAlert';
 import { markCallStarted } from './callTracker';
+import apiClient from '../api/client';
+import { isLocalId } from './outbox';
+
+// Templates: the picker registers itself here (see WhatsAppTemplateHost)
+let templatePicker = null;
+export const setTemplatePicker = (fn) => { templatePicker = fn; };
 
 /**
  * Phone number in international form without "+", as WhatsApp needs it.
@@ -24,7 +30,16 @@ const noNumber = () => appAlert('No mobile number', 'This contact has no mobile 
 export const callContact = (person, { askResult = false } = {}) => {
     if (!person?.mobile) return noNumber();
     Linking.openURL(`tel:${String(person.mobile).replace(/[^\d+]/g, '')}`)
-        .then(() => { if (askResult) markCallStarted(person); })
+        .then(() => {
+            if (askResult) markCallStarted(person);
+            // Counted in the activity report (best effort: skipped without internet)
+            if (person.id && !isLocalId(person.id)) {
+                apiClient.post(`/people/${person.id}/call`, null, {
+                    headers: person.entity_id ? { 'X-Company-Context': person.entity_id } : {},
+                    skipErrorScreen: true,
+                }).catch(() => {});
+            }
+        })
         .catch(() => appAlert('Cannot call', 'This phone cannot make calls.'));
 };
 
@@ -34,8 +49,20 @@ export const smsContact = (person) => {
         .catch(() => appAlert('Cannot send SMS', 'No messaging app found.'));
 };
 
-export const whatsappContact = (person, text = '') => {
+/**
+ * Opens WhatsApp for the contact. Without a text, the company's message templates
+ * are offered first (when there are any).
+ */
+export const whatsappContact = (person, text) => {
     if (!person?.mobile) return noNumber();
+    if (text === undefined && templatePicker) {
+        templatePicker(person, (chosen) => openWhatsApp(person, chosen || ''));
+        return;
+    }
+    openWhatsApp(person, text || '');
+};
+
+const openWhatsApp = (person, text) => {
     const number = internationalNumber(person.mobile, person.country_code);
     const query = text ? `&text=${encodeURIComponent(text)}` : '';
     // The app link opens WhatsApp directly; the web link works when the app is missing

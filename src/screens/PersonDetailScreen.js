@@ -8,7 +8,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Feather';
 import { callContact, whatsappContact } from '../utils/contactActions';
 import { displayMobile } from '../utils/phone';
-import { followUpInfo, formatDateOnly, addDaysLocal, FOLLOW_UP_COLORS, FOLLOW_UP_PRESETS } from '../utils/dates';
+import { followUpInfo, formatDateOnly, addDaysLocal, FOLLOW_UP_COLORS, FOLLOW_UP_PRESETS, FOLLOW_UP_TIMES, formatTime } from '../utils/dates';
+import { refreshReminders } from '../utils/reminders';
 import OutcomePicker from '../components/OutcomePicker';
 import { CALL_STATUSES, MESSAGE_STATUSES, outcomeColor } from '../utils/contactStatus';
 import { saveOffline, loadOffline, isOfflineError, savedAgo } from '../utils/offlineCache';
@@ -43,6 +44,7 @@ const PersonDetailScreen = ({ route, navigation }) => {
     const [addingNote, setAddingNote] = useState(false);
     const [deletingNoteId, setDeletingNoteId] = useState(null);
     const [notesOpen, setNotesOpen] = useState(false);
+    const [customFields, setCustomFields] = useState([]);
     // Newest event at the top
     const timeline = React.useMemo(
         () => [...(person?.Timelines || [])].sort(
@@ -182,6 +184,21 @@ const PersonDetailScreen = ({ route, navigation }) => {
             });
     }, [entityId]);
 
+    // The company's own fields, to show their values here (kept on the phone for offline use)
+    useEffect(() => {
+        const key = `custom-fields:${entityId || 'own'}`;
+        apiClient.get('/custom-fields', { headers: entityId ? { 'X-Company-Context': entityId } : {}, skipErrorScreen: true })
+            .then(res => {
+                setCustomFields(res.data || []);
+                saveOffline(key, res.data || []);
+            })
+            .catch(async (error) => {
+                if (!isOfflineError(error)) return;
+                const cached = await loadOffline(key);
+                if (cached) setCustomFields(cached.data || []);
+            });
+    }, [entityId]);
+
     // Saves fields now, or on this phone when offline (sent when back online)
     // display: how the change looks until synced (e.g. the new status' name and colour)
     const saveField = async (changes, display = {}) => {
@@ -216,6 +233,20 @@ const PersonDetailScreen = ({ route, navigation }) => {
         setSavingFollowUp(true);
         try {
             await saveField({ follow_up_date: date });
+            refreshReminders();
+        } catch (error) {
+            appAlert('Error', error.response?.data?.message || 'Could not update the follow-up');
+        } finally {
+            setSavingFollowUp(false);
+        }
+    };
+
+    // The time of the follow-up (for the phone reminder), or null to clear it
+    const setFollowUpTime = async (time) => {
+        setSavingFollowUp(true);
+        try {
+            await saveField({ follow_up_time: time });
+            refreshReminders();
         } catch (error) {
             appAlert('Error', error.response?.data?.message || 'Could not update the follow-up');
         } finally {
@@ -570,7 +601,9 @@ const PersonDetailScreen = ({ route, navigation }) => {
                                         <Icon name="calendar" size={18} color={FOLLOW_UP_COLORS[info.tone]} />
                                         <View style={{ marginLeft: 10, flex: 1 }}>
                                             <Text style={[styles.followUpLabel, { color: FOLLOW_UP_COLORS[info.tone] }]}>{info.label}</Text>
-                                            <Text style={styles.followUpDate}>{formatDateOnly(person.follow_up_date)}</Text>
+                                            <Text style={styles.followUpDate}>
+                                                {formatDateOnly(person.follow_up_date)}{person.follow_up_time ? ` · ${formatTime(person.follow_up_time)}` : ''}
+                                            </Text>
                                         </View>
                                     </View>
                                 ) : (
@@ -600,6 +633,24 @@ const PersonDetailScreen = ({ route, navigation }) => {
                                         </TouchableOpacity>
                                     )}
                                     {savingFollowUp && <ActivityIndicator size="small" color={Colors.primary} style={{ marginLeft: 6 }} />}
+                                </View>
+                            )}
+                            {canEdit && !!person?.follow_up_date && (
+                                <View style={[styles.followUpChips, { marginTop: 6 }]}>
+                                    <Icon name="bell" size={14} color={Colors.textLight} style={{ marginRight: 6, alignSelf: 'center' }} />
+                                    {FOLLOW_UP_TIMES.map(p => {
+                                        const active = person.follow_up_time === p.value;
+                                        return (
+                                            <TouchableOpacity
+                                                key={p.value}
+                                                style={[styles.followUpChip, active && { backgroundColor: Colors.primary }]}
+                                                disabled={savingFollowUp || !!offlineSavedAt}
+                                                onPress={() => setFollowUpTime(active ? null : p.value)}
+                                            >
+                                                <Text style={[styles.followUpChipText, active && { color: Colors.white }]}>{formatTime(p.value)}</Text>
+                                            </TouchableOpacity>
+                                        );
+                                    })}
                                 </View>
                             )}
                         </View>
@@ -637,6 +688,23 @@ const PersonDetailScreen = ({ route, navigation }) => {
                         )}
                     </View>
                 </View>
+
+                {/* The company's own fields */}
+                {customFields.length > 0 && (
+                    <View style={styles.section}>
+                        <Text style={styles.sectionTitle}>More Details</Text>
+                        <View style={styles.infoCard}>
+                            {customFields.map((field, i) => {
+                                const raw = person?.custom_fields?.[field.id];
+                                const shown = raw === undefined || raw === null || raw === '' ? 'Not filled'
+                                    : field.type === 'date' ? formatDateOnly(raw)
+                                        : field.type === 'number' ? Number(raw).toLocaleString('en-IN')
+                                            : String(raw);
+                                return <InfoItem key={field.id} label={field.label} value={shown} last={i === customFields.length - 1} />;
+                            })}
+                        </View>
+                    </View>
+                )}
 
                 {/* Notes history, newest first */}
                 <View style={styles.section}>

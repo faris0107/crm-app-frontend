@@ -7,6 +7,11 @@ import AppConfirmModal from '../components/AppConfirmModal';
 import CompanyPickerModal from '../components/CompanyPickerModal';
 import { fetchMyCompanies, switchCompany } from '../api/session';
 import { revokeSession } from '../api/client';
+import { clearReminders, REMINDER_TIME_KEY, getReminderTime, setReminderTime } from '../utils/reminders';
+import { formatTime } from '../utils/dates';
+
+// Morning follow-up summary: off, or one of these times
+const REMINDER_TIMES = ['off', '08:00', '09:00', '10:00'];
 import { getOutbox, subscribeOutbox } from '../utils/outbox';
 import { LANGUAGES, getLanguage, setLanguage } from '../i18n';
 
@@ -20,6 +25,12 @@ const ProfileScreen = ({ navigation }) => {
 
     // English / Tamil: redraw every screen in the new language, staying on Profile
     const [language, setLanguageState] = useState(getLanguage());
+    const [reminderTime, setReminderTimeState] = useState(null);
+    useEffect(() => { getReminderTime().then(setReminderTimeState); }, []);
+    const changeReminderTime = (value) => {
+        setReminderTimeState(value);
+        setReminderTime(value);
+    };
     const changeLanguage = async (code) => {
         if (code === language) return;
         await setLanguage(code);
@@ -87,9 +98,11 @@ const ProfileScreen = ({ navigation }) => {
                 await Keychain.resetGenericPassword({ service: 'refreshToken' });
                 // Clear non-sensitive storage
                 // The app language is a phone setting: keep it
-                const language = await AsyncStorage.getItem('appLanguage');
+                const [[, language], [, reminderTime]] = await AsyncStorage.multiGet(['appLanguage', REMINDER_TIME_KEY]);
+                await clearReminders();
                 await AsyncStorage.clear();
                 if (language) await AsyncStorage.setItem('appLanguage', language);
+                if (reminderTime) await AsyncStorage.setItem(REMINDER_TIME_KEY, reminderTime);
                 navigation.replace('Login');
             }
         });
@@ -141,6 +154,24 @@ const ProfileScreen = ({ navigation }) => {
                     </View>
                 </View>
 
+                <View style={styles.reminderBox}>
+                    <Text style={styles.languageLabel}>Morning reminder</Text>
+                    <Text style={styles.reminderHint}>A notification with your follow-ups for the day</Text>
+                    <View style={[styles.languageOptions, { marginTop: 10, flexWrap: 'wrap' }]}>
+                        {REMINDER_TIMES.map(v => (
+                            <TouchableOpacity
+                                key={v}
+                                style={[styles.languageChip, reminderTime === v && styles.languageChipActive]}
+                                onPress={() => changeReminderTime(v)}
+                            >
+                                <Text style={[styles.languageChipText, reminderTime === v && styles.languageChipTextActive]}>
+                                    {v === 'off' ? 'Off' : formatTime(v)}
+                                </Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                </View>
+
                 {outboxCount > 0 && (
                     <TouchableOpacity
                         style={[styles.actionBtn, { borderColor: Colors.warning }]}
@@ -182,6 +213,12 @@ const ProfileScreen = ({ navigation }) => {
                         <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageLeadSources')}>
                             <Text style={styles.adminOptionText}>Manage Lead Sources</Text>
                         </TouchableOpacity>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageCustomFields')}>
+                            <Text style={styles.adminOptionText}>Manage Custom Fields</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageTemplates')}>
+                            <Text style={styles.adminOptionText}>WhatsApp Templates</Text>
+                        </TouchableOpacity>
                     </View>
                 )}
 
@@ -202,6 +239,12 @@ const ProfileScreen = ({ navigation }) => {
                         </TouchableOpacity>
                         <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageLeadSources')}>
                             <Text style={styles.adminOptionText}>Manage Lead Sources</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageCustomFields')}>
+                            <Text style={styles.adminOptionText}>Manage Custom Fields</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.adminOption} onPress={() => navigation.navigate('ManageTemplates')}>
+                            <Text style={styles.adminOptionText}>WhatsApp Templates</Text>
                         </TouchableOpacity>
                     </View>
                 )}
@@ -244,6 +287,11 @@ const styles = StyleSheet.create({
         marginBottom: 12,
     },
     languageLabel: { fontSize: 16, fontWeight: '600', color: Colors.text },
+    reminderBox: {
+        backgroundColor: Colors.white, borderRadius: 12, borderWidth: 1, borderColor: Colors.border,
+        paddingHorizontal: 16, paddingVertical: 12, marginBottom: 12,
+    },
+    reminderHint: { fontSize: 12, color: Colors.textLight, marginTop: 2 },
     languageOptions: { flexDirection: 'row', gap: 8 },
     languageChip: {
         paddingHorizontal: 14,

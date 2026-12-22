@@ -11,7 +11,7 @@ import AppConfirmModal from '../components/AppConfirmModal';
 import { TextInput, Platform } from 'react-native';
 import PhoneInput from 'react-native-phone-number-input';
 import { useRef } from 'react';
-import { addDaysLocal, formatDateOnly, isValidDateOnly, FOLLOW_UP_PRESETS } from '../utils/dates';
+import { addDaysLocal, formatDateOnly, isValidDateOnly, FOLLOW_UP_PRESETS, FOLLOW_UP_TIMES, TIME_24H, formatTime } from '../utils/dates';
 import { FieldLabel, FieldError, RequiredNote, FormErrorBanner } from '../components/FormField';
 import { rules, validate, hasErrors, clearError } from '../utils/validation';
 import OutcomePicker from '../components/OutcomePicker';
@@ -92,6 +92,8 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
         city: person?.city || '',
         area: person?.area || '',
         follow_up_date: person?.follow_up_date ? String(person.follow_up_date).slice(0, 10) : '',
+        follow_up_time: person?.follow_up_time || '',
+        custom_fields: person?.custom_fields && typeof person.custom_fields === 'object' ? { ...person.custom_fields } : {},
         call_status: person?.call_status || '',
         message_status: person?.message_status || '',
     });
@@ -119,6 +121,11 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
 
     const [statuses, setStatuses] = useState([]);
     const [leadSources, setLeadSources] = useState([]);
+    const [customFields, setCustomFields] = useState([]);
+    const setCustomValue = (id, value) => {
+        setForm(prev => ({ ...prev, custom_fields: { ...prev.custom_fields, [id]: value } }));
+        clearError(setErrors, `cf_${id}`);
+    };
     const [allUsers, setAllUsers] = useState([]);
     const [allAdmins, setAllAdmins] = useState([]);
     const [allL1, setAllL1] = useState([]);
@@ -190,6 +197,11 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                 })
                 .catch(() => {});
 
+            withOfflineCopy('form:custom-fields', () =>
+                apiClient.get('/custom-fields', contextId ? { headers: { 'X-Company-Context': contextId } } : {}))
+                .then(list => setCustomFields(list || []))
+                .catch(() => {});
+
             const [statusList, userList] = await Promise.all([
                 withOfflineCopy('form:statuses', () => apiClient.get('/statuses')),
                 withOfflineCopy('form:users', () => apiClient.get(`/users?entity_id=${effectiveEntityId || ''}`)),
@@ -259,6 +271,16 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
             errs.follow_up_date = 'Enter a real date as YYYY-MM-DD (e.g. 2026-12-31), or tap a quick option';
         }
         if (!mobileCheck.ok) errs.mobile = `${mobileCheck.message}, or leave it empty`;
+        if (form.follow_up_date && form.follow_up_time && !TIME_24H.test(form.follow_up_time)) {
+            errs.follow_up_time = 'Enter the time as HH:MM, 24-hour (e.g. 15:30), or tap a quick option';
+        }
+        for (const field of customFields) {
+            const value = String(form.custom_fields[field.id] ?? '').trim();
+            if (!value) continue;
+            if (field.type === 'number' && !Number.isFinite(Number(value.replace(/,/g, '')))) errs[`cf_${field.id}`] = `${field.label} must be a number`;
+            if (field.type === 'date' && !isValidDateOnly(value)) errs[`cf_${field.id}`] = `${field.label} must be a date as YYYY-MM-DD`;
+            if (field.type === 'text' && value.length > 500) errs[`cf_${field.id}`] = `${field.label} cannot exceed 500 characters`;
+        }
         setErrors(errs);
         if (hasErrors(errs)) {
             scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -289,11 +311,14 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                         city: form.city.trim() || null,
                         area: form.area.trim() || null,
                         follow_up_date: form.follow_up_date || null,
+                        follow_up_time: form.follow_up_date && form.follow_up_time ? form.follow_up_time : null,
+                        custom_fields: Object.fromEntries(customFields.map(cf => [cf.id, String(form.custom_fields[cf.id] ?? '').trim()])),
                         call_status: form.call_status.trim() || null,
                         message_status: form.message_status.trim() || null,
                     };
                 // On edit, notes are added in the contact's notes history instead
                 if (isEdit) delete payload.notes;
+                if (!customFields.length) delete payload.custom_fields;
                 await submit(payload);
             }
         });
@@ -778,6 +803,32 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     keyboardType="numbers-and-punctuation"
                     error={errors.follow_up_date}
                 />
+                {!!form.follow_up_date && (
+                    <>
+                        <Text style={styles.label}>Time (optional, for a reminder)</Text>
+                        <View style={styles.followUpChips}>
+                            {FOLLOW_UP_TIMES.map(p => {
+                                const active = form.follow_up_time === p.value;
+                                return (
+                                    <TouchableOpacity
+                                        key={p.value}
+                                        style={[styles.followUpChip, active && styles.followUpChipActive]}
+                                        onPress={() => setField('follow_up_time', active ? '' : p.value)}
+                                    >
+                                        <Text style={[styles.followUpChipText, active && { color: Colors.white }]}>{`${p.label} ${formatTime(p.value)}`}</Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                        <AppInput
+                            value={form.follow_up_time}
+                            onChangeText={(v) => setField('follow_up_time', v.replace(/[^\d:]/g, '').slice(0, 5))}
+                            placeholder="Or type a time: HH:MM (e.g. 15:30)"
+                            keyboardType="numbers-and-punctuation"
+                            error={errors.follow_up_time}
+                        />
+                    </>
+                )}
                 {isValidDateOnly(form.follow_up_date) && (
                     <Text style={styles.hintText}>Follow up on {formatDateOnly(form.follow_up_date)}</Text>
                 )}
@@ -911,6 +962,50 @@ const AddUpdatePersonScreen = ({ route, navigation }) => {
                     placeholder="e.g. T. Nagar"
                     autoCapitalize="words"
                 />
+
+                {customFields.length > 0 && (
+                    <>
+                        <View style={styles.divider} />
+                        <Text style={styles.sectionHeading}>More Details</Text>
+                        {customFields.map(field => {
+                            const value = form.custom_fields[field.id];
+                            const error = errors[`cf_${field.id}`];
+                            if (field.type === 'choice') {
+                                return (
+                                    <View key={field.id} style={{ marginBottom: 12 }}>
+                                        <Text style={styles.label}>{field.label}</Text>
+                                        <View style={styles.followUpChips}>
+                                            {(field.options || []).map(option => {
+                                                const active = value === option;
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={option}
+                                                        style={[styles.followUpChip, active && styles.followUpChipActive]}
+                                                        onPress={() => setCustomValue(field.id, active ? '' : option)}
+                                                    >
+                                                        <Text style={[styles.followUpChipText, active && { color: Colors.white }]}>{option}</Text>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                        </View>
+                                    </View>
+                                );
+                            }
+                            return (
+                                <AppInput
+                                    key={field.id}
+                                    label={field.label}
+                                    value={value === undefined || value === null ? '' : String(value)}
+                                    onChangeText={(v) => setCustomValue(field.id, field.type === 'date' ? v.replace(/[^\d-]/g, '').slice(0, 10) : v)}
+                                    placeholder={field.type === 'date' ? 'YYYY-MM-DD' : field.type === 'number' ? 'e.g. 50000' : `Enter ${field.label.toLowerCase()}`}
+                                    keyboardType={field.type === 'number' ? 'numeric' : field.type === 'date' ? 'numbers-and-punctuation' : 'default'}
+                                    maxLength={field.type === 'text' ? 500 : 30}
+                                    error={error}
+                                />
+                            );
+                        })}
+                    </>
+                )}
 
                 {!isEdit && <View style={styles.divider} />}
 
