@@ -520,14 +520,9 @@ const PeopleListScreen = ({ route, navigation }) => {
                         />
                     )}
                     <View style={styles.infoContainer}>
+                        {/* Line 1: name, status on the right */}
                         <View style={styles.topRow}>
-                            {/* Name and ID on one line */}
-                            <View style={styles.nameRow}>
-                                <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
-                                {!!(item.text_id || item.textId) && (
-                                    <Text style={styles.textId} numberOfLines={1}>ID: {item.text_id || item.textId}</Text>
-                                )}
-                            </View>
+                            <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
                             <TouchableOpacity
                                 style={[styles.statusBadge, { backgroundColor: (item.Status?.color || Colors.border) + '20' }]}
                                 onPress={() => (selectionMode ? toggleSelected(item.id) : canQuickEdit(item) && setQuickEdit(item))}
@@ -543,70 +538,68 @@ const PeopleListScreen = ({ route, navigation }) => {
                                 )}
                             </TouchableOpacity>
                         </View>
-                        {item._pending && (
-                            <View style={[styles.syncBadge, item._failed && styles.syncBadgeFailed]}>
-                                <Icon name={item._failed ? 'alert-triangle' : 'clock'} size={11} color={item._failed ? Colors.danger : Colors.warning} />
-                                <Text style={[styles.syncBadgeText, { color: item._failed ? Colors.danger : Colors.warning }]}>
-                                    {item._failed ? 'Not synced, needs attention' : 'Waiting to sync'}
-                                </Text>
+                        <View style={styles.bottomRow}>
+                            <View style={{ flex: 1 }}>
+                                {/* Line 2: ID and who it is assigned to */}
+                                <View style={styles.metaRow}>
+                                    {!!(item.text_id || item.textId) && (
+                                        <Text style={styles.textId} numberOfLines={1}>ID: {item.text_id || item.textId}</Text>
+                                    )}
+                                    <Icon name="user" size={12} color={isAssigned ? Colors.primary : Colors.danger} />
+                                    <Text style={[styles.assigneeText, { color: isAssigned ? Colors.primary : Colors.danger }]} numberOfLines={1}>
+                                        {assigneeName}
+                                    </Text>
+                                </View>
+                                {/* Line 3: small tags (sync, follow-up, call / message status, tags) */}
+                                {(item._pending || followUp || !!item.call_status || !!item.message_status
+                                    || (Array.isArray(item.tags) && item.tags.length > 0)) && (
+                                    <View style={styles.chipRow}>
+                                        {item._pending && (
+                                            <View style={[styles.syncBadge, item._failed && styles.syncBadgeFailed]}>
+                                                <Icon name={item._failed ? 'alert-triangle' : 'clock'} size={11} color={item._failed ? Colors.danger : Colors.warning} />
+                                                <Text style={[styles.syncBadgeText, { color: item._failed ? Colors.danger : Colors.warning }]}>
+                                                    {item._failed ? 'Not synced, needs attention' : 'Waiting to sync'}
+                                                </Text>
+                                            </View>
+                                        )}
+                                        {followUp && (
+                                            <View style={[styles.followUpBadge, { backgroundColor: FOLLOW_UP_COLORS[followUp.tone] + '15' }]}>
+                                                <Icon name="calendar" size={11} color={FOLLOW_UP_COLORS[followUp.tone]} />
+                                                <Text style={[styles.followUpText, { color: FOLLOW_UP_COLORS[followUp.tone] }]}>{followUp.label}</Text>
+                                            </View>
+                                        )}
+                                        {!!item.call_status && (
+                                            <View style={[styles.outcomeChip, { backgroundColor: outcomeColor(item.call_status) + '18' }]}>
+                                                <Icon name="phone" size={10} color={outcomeColor(item.call_status)} />
+                                                <Text style={[styles.outcomeChipText, { color: outcomeColor(item.call_status) }]} numberOfLines={1}>{item.call_status}</Text>
+                                            </View>
+                                        )}
+                                        {!!item.message_status && (
+                                            <View style={[styles.outcomeChip, { backgroundColor: outcomeColor(item.message_status) + '18' }]}>
+                                                <Icon name="message-circle" size={10} color={outcomeColor(item.message_status)} />
+                                                <Text style={[styles.outcomeChipText, { color: outcomeColor(item.message_status) }]} numberOfLines={1}>{item.message_status}</Text>
+                                            </View>
+                                        )}
+                                        {Array.isArray(item.tags) && item.tags.map((tag, idx) => (
+                                            <View key={idx} style={styles.tagChip}>
+                                                <Text style={styles.tagChipText}>{tag}</Text>
+                                            </View>
+                                        ))}
+                                    </View>
+                                )}
                             </View>
-                        )}
-                        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-                            <Icon name="user" size={12} color={isAssigned ? Colors.primary : Colors.danger} />
-                            <Text style={[styles.assigneeText, { color: isAssigned ? Colors.primary : Colors.danger }]}>
-                                {assigneeName}
-                            </Text>
+                            {/* Call button on the right of lines 2-3 */}
+                            {!selectionMode && !!item.mobile && (
+                                <TouchableOpacity
+                                    style={styles.callBtn}
+                                    onPress={() => callContact(item)}
+                                    hitSlop={HIT_SLOP}
+                                    accessibilityLabel={`Call ${item.name}`}
+                                >
+                                    <MIcon name="phone" size={20} color={Colors.white} />
+                                </TouchableOpacity>
+                            )}
                         </View>
-                        {followUp && (
-                            <View style={[styles.followUpBadge, { backgroundColor: FOLLOW_UP_COLORS[followUp.tone] + '15' }]}>
-                                <Icon name="calendar" size={11} color={FOLLOW_UP_COLORS[followUp.tone]} />
-                                <Text style={[styles.followUpText, { color: FOLLOW_UP_COLORS[followUp.tone] }]}>{followUp.label}</Text>
-                            </View>
-                        )}
-                        {(!!item.call_status || !!item.message_status) && (
-                            <View style={styles.outcomeRow}>
-                                {!!item.call_status && (
-                                    <View style={[styles.outcomeChip, { backgroundColor: outcomeColor(item.call_status) + '18' }]}>
-                                        <Icon name="phone" size={10} color={outcomeColor(item.call_status)} />
-                                        <Text style={[styles.outcomeChipText, { color: outcomeColor(item.call_status) }]} numberOfLines={1}>{item.call_status}</Text>
-                                    </View>
-                                )}
-                                {!!item.message_status && (
-                                    <View style={[styles.outcomeChip, { backgroundColor: outcomeColor(item.message_status) + '18' }]}>
-                                        <Icon name="message-circle" size={10} color={outcomeColor(item.message_status)} />
-                                        <Text style={[styles.outcomeChipText, { color: outcomeColor(item.message_status) }]} numberOfLines={1}>{item.message_status}</Text>
-                                    </View>
-                                )}
-                            </View>
-                        )}
-                        {Array.isArray(item.tags) && item.tags.length > 0 && (
-                            <View style={styles.tagsRow}>
-                                {item.tags.map((tag, idx) => (
-                                    <View key={idx} style={styles.tagChip}>
-                                        <Text style={styles.tagChipText}>{tag}</Text>
-                                    </View>
-                                ))}
-                            </View>
-                        )}
-                        {!selectionMode && (!!item.mobile || !isAssigned) && (
-                            <View style={styles.bottomRow}>
-                                {!isAssigned ? (
-                                    <View style={styles.unassignedBadge}>
-                                        <Text style={styles.unassignedText}>OPEN</Text>
-                                    </View>
-                                ) : <View />}
-                                {!!item.mobile && (
-                                    <TouchableOpacity
-                                        style={styles.callBtn}
-                                        onPress={() => callContact(item)}
-                                        hitSlop={HIT_SLOP}
-                                        accessibilityLabel={`Call ${item.name}`}
-                                    >
-                                        <MIcon name="phone" size={22} color={Colors.white} />
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-                        )}
                     </View>
                 </View>
             </TouchableOpacity>
@@ -1285,9 +1278,10 @@ const styles = StyleSheet.create({
     },
     card: {
         backgroundColor: Colors.white,
-        borderRadius: 16,
-        padding: 16,
-        marginBottom: 12,
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        marginBottom: 10,
         elevation: 2,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
@@ -1309,61 +1303,60 @@ const styles = StyleSheet.create({
     infoContainer: {
         flex: 1,
     },
-    // Name, then the ID right after it on the same line
-    nameRow: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginRight: 10,
-        marginTop: 6,
-    },
     name: {
-        flexShrink: 1,
-        fontSize: 18,
+        flex: 1,
+        fontSize: 17,
         fontWeight: '700',
         color: Colors.text,
+        marginRight: 10,
+    },
+    // Line 2: ID and assignee
+    metaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    // Line 3: small tags, wrapping
+    chipRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 6,
+        marginTop: 6,
     },
     syncBadge: {
         flexDirection: 'row',
         alignItems: 'center',
-        alignSelf: 'flex-start',
         gap: 4,
         backgroundColor: Colors.warning + '18',
         paddingHorizontal: 8,
         paddingVertical: 3,
         borderRadius: 6,
-        marginTop: 4,
     },
     syncBadgeFailed: { backgroundColor: Colors.danger + '15' },
     syncBadgeText: { fontSize: 11, fontWeight: '700' },
     topRow: {
         flexDirection: 'row',
-        alignItems: 'flex-start',
+        alignItems: 'center',
         justifyContent: 'space-between',
-        marginBottom: 4,
     },
     bottomRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        marginTop: 12,
+        marginTop: 6,
     },
     textId: {
-        flexShrink: 0,
-        maxWidth: '45%',
-        fontSize: 14,
+        maxWidth: '50%',
+        fontSize: 13,
         color: Colors.textLight,
-        marginLeft: 8,
+        marginRight: 12,
     },
     statusBadge: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 14,
-        paddingVertical: 9,
-        borderRadius: 10,
-        maxWidth: '55%',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 8,
+        maxWidth: '50%',
     },
-    outcomeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
     outcomeChip: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1406,23 +1399,22 @@ const styles = StyleSheet.create({
     },
     quickDoneText: { color: Colors.white, fontWeight: '700', fontSize: 15 },
     statusText: {
-        fontSize: 15,
+        fontSize: 13,
         fontWeight: '700',
         flexShrink: 1,
     },
     assigneeText: {
-        fontSize: 12,
+        flexShrink: 1,
+        fontSize: 13,
         marginLeft: 4,
         fontWeight: '600',
     },
     followUpBadge: {
         flexDirection: 'row',
         alignItems: 'center',
-        alignSelf: 'flex-start',
         paddingHorizontal: 8,
         paddingVertical: 3,
         borderRadius: 6,
-        marginTop: 6,
     },
     followUpText: {
         fontSize: 11,
@@ -1433,27 +1425,15 @@ const styles = StyleSheet.create({
         alignItems: 'flex-end',
         marginLeft: 8,
     },
-    unassignedBadge: {
-        backgroundColor: Colors.danger + '15',
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 4,
-        borderWidth: 1,
-        borderColor: Colors.danger + '30',
-    },
-    unassignedText: {
-        fontSize: 10,
-        fontWeight: '800',
-        color: Colors.danger,
-    },
-    // Round green call button with the phone handset, bottom-right of the card
+    // Round green call button with the phone handset, right of lines 2-3
     callBtn: {
-        width: 46,
-        height: 46,
-        borderRadius: 23,
+        width: 40,
+        height: 40,
+        borderRadius: 20,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: Colors.success,
+        marginLeft: 10,
         elevation: 2,
     },
     assignmentBar: {
@@ -1606,18 +1586,11 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: Colors.textLight,
     },
-    tagsRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        marginTop: 6,
-    },
     tagChip: {
         backgroundColor: Colors.background,
         paddingHorizontal: 8,
-        paddingVertical: 2,
+        paddingVertical: 3,
         borderRadius: 6,
-        marginRight: 6,
-        marginBottom: 4,
         borderWidth: 0.5,
         borderColor: Colors.border,
     },

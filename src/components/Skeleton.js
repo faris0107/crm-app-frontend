@@ -49,19 +49,19 @@ const Row = ({ children, style }) => <View style={[styles.row, style]}>{children
 
 // --- Ready-made layouts ---
 
-// Contact card: name and ID on one line with the status badge on the right, assignee, round Call button bottom-right
+// Contact card: name + status; ID + assignee and small tags, with the round Call button on the right
 const ContactItem = () => (
-    <Card>
+    <Card style={{ paddingVertical: 12, marginBottom: 10 }}>
         <Row style={{ justifyContent: 'space-between' }}>
-            <Row style={{ flex: 1 }}>
-                <Bone width="40%" height={18} />
-                <Bone width="22%" height={12} style={{ marginLeft: 8 }} />
-            </Row>
-            <Bone width={104} height={36} radius={10} />
+            <Bone width="45%" height={17} />
+            <Bone width={90} height={26} radius={8} />
         </Row>
-        <Bone width="38%" height={12} style={styles.gap10} />
-        <Row style={[styles.gap10, { justifyContent: 'flex-end' }]}>
-            <Bone width={46} height={46} radius={23} />
+        <Row style={styles.gap6}>
+            <View style={{ flex: 1 }}>
+                <Bone width="55%" height={12} />
+                <Bone width="35%" height={18} radius={6} style={styles.gap6} />
+            </View>
+            <Bone width={40} height={40} radius={20} style={{ marginLeft: 10 }} />
         </Row>
     </Card>
 );
